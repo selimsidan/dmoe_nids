@@ -14,7 +14,7 @@ def test_units_are_seed_major_with_m_first(tmp_path):
     campaign = load_campaign()
     units = plan_units(campaign, seeds=[3, 4], output_root=str(tmp_path))
     assert [(u.seed, u.condition) for u in units] == [
-        (seed, condition) for seed in (3, 4) for condition in ("M", "B2", "B3", "A1", "A2", "A3")
+        (seed, condition) for seed in (3, 4) for condition in ("M", "B1", "B2", "B3", "A1", "A2", "A3")
     ]
     b3 = next(u for u in units if u.condition == "B3" and u.seed == 3)
     assert b3.waits_for == ["M seed 3 Stage A", "M seed 3 Stage B"] and not b3.missing
@@ -33,7 +33,7 @@ def test_missing_parent_is_named(tmp_path):
 
 def test_stage_reuse_per_condition():
     campaign = load_campaign()
-    expected = {"M": ["A", "B", "C"], "B2": ["B", "C"], "B3": ["C"],
+    expected = {"M": ["A", "B", "C"], "B1": ["B", "C"], "B2": ["B", "C"], "B3": ["C"],
                 "A1": ["B", "C"], "A2": ["C"], "A3": ["B", "C"]}
     from dmoe.training.campaign import condition_stages
 
@@ -132,7 +132,7 @@ def test_manifest_records_split_and_environment(trained):
 
 def test_all_runs_share_one_split(trained):
     signatures = set()
-    for condition in ("M", "B2", "B3", "A1", "A2", "A3"):
+    for condition in ("M", "B1", "B2", "B3", "A1", "A2", "A3"):
         manifest = json.load(open(os.path.join(trained["output"], "runs", condition, "seed0", "manifest.json")))
         signatures.add(json.dumps(manifest["split"]["signatures"], sort_keys=True))
     seed1 = json.load(open(os.path.join(trained["output"], "runs", "M", "seed1", "manifest.json")))

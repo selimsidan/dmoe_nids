@@ -10,7 +10,7 @@ Both topologies expose the same dataset-blind ``forward(x)``::
     combined_probs = einsum('bd,bdc->bc', gate_weights, expert_probs)  # (B, C)
     prediction     = argmax(combined_probs, dim=-1)
 
-``ClassConditionalMoEDatasetNIDS`` (M, A1, A3) adds a D x C reliability
+``ClassConditionalMoEDatasetNIDS`` (M, B1, A1, A3) adds a D x C reliability
 matrix that adjusts the gate weights separately for each class. The top-1
 routing path (B3) runs only the argmax expert per row. With a ``UniformGate``
 (A2) the dense path is the plain average of the experts' probabilities.

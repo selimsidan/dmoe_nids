@@ -2,12 +2,13 @@
 
 ## The campaign
 
-`configs/campaign.yaml` defines the whole experiment: six conditions, five
+`configs/campaign.yaml` defines the whole experiment: seven conditions, five
 seeds, the split policy and which stages each condition reuses.
 
 | Condition | Trains | Reuses from M (same seed) | Hardware |
 |---|---|---|---|
 | M | Stage A, B, C | | GPU |
+| B1 generic MoE | Stage B, C | Stage A | GPU |
 | B2 capacity-matched pooled MLP | Stage B, C (head only) | Stage A | GPU |
 | B3 hard-routing two-stage baseline | Stage C (router only) | Stage A, Stage B | GPU |
 | A1 no shared encoder (capacity matched) | Stage B, C (it has no encoder, so no Stage A) | nothing | GPU |
@@ -16,7 +17,7 @@ seeds, the split policy and which stages each condition reuses.
 
 One *unit* is one (condition, seed). Units run seed by seed
 and, within a seed, in the order above, so M of a seed always exists before
-the conditions that reuse it. Sharing M's Stage A gives B2, B3, A2 and A3 the
+the conditions that reuse it. Sharing M's Stage A gives B1, B2, B3, A2 and A3 the
 same encoder starting point as M, so differences come from what each condition
 changes. A1 has no encoder at all (that is the difference it tests), so it has
 no Stage A and depends on nothing.
@@ -25,7 +26,7 @@ no Stage A and depends on nothing.
 python scripts/run_campaign.py                              # plan: what is done, what is pending
 python scripts/run_campaign.py --execute                    # train everything pending
 python scripts/run_campaign.py --only M --seeds 3 4 --execute
-python scripts/run_campaign.py --only B2 B3 --execute --runs-per-session 1
+python scripts/run_campaign.py --only B1 B2 B3 --execute --runs-per-session 1
 ```
 
 Without `--execute` nothing is trained. A unit whose parent is missing is
@@ -121,7 +122,7 @@ does the latter on its own).
 ## Compute
 
 TODO: wall time per unit for each condition on the hardware used for the
-paper, and the total for 6 conditions x 5 seeds. `eval/Resource_Accounting.csv`
+paper, and the total for 7 conditions x 5 seeds. `eval/Resource_Accounting.csv`
 of each run records training and inference time.
 
 ## After training

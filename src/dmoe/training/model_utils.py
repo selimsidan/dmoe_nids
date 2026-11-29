@@ -4,6 +4,7 @@
 architecture                                        condition  model
 ==================================================  =========  =====================
 moe_dataset_class_conditional                       M          class-conditional MoE
+moe_basic_class_conditional                         B1         class-conditional MoE, generic experts
 matched_dense                                       B2         encoder + matched MLP head
 moe_dataset_damex (gate.routing: top1)              B3         top-1 routed baseline
 moe_dataset_no_encoder_class_conditional            A1         class-conditional MoE, no encoder
@@ -26,8 +27,10 @@ from ..models.gate import Gate, UniformGate
 from ..models.moe import ClassConditionalMoEDatasetNIDS, MoEDatasetNIDS
 from ..models.private_encoder_experts import PrivateEncoderExpertBank
 
+BASIC_MOE_ARCHITECTURES = {"moe_basic_class_conditional"}
 CLASS_CONDITIONAL_ARCHITECTURES = {
     "moe_dataset_class_conditional",
+    "moe_basic_class_conditional",
     "moe_dataset_no_encoder_class_conditional",
     "moe_dataset_private_encoders_class_conditional",
 }
@@ -186,6 +189,17 @@ def build_matched_dense_model(
     return MatchedDenseClassifier(encoder, head)
 
 
+def expert_names_for_architecture(architecture: str, dataset_names: list[str]) -> list[str]:
+    """Expert names: dataset names, or ``expert_<i>`` for the generic MoE (B1).
+
+    B1 keeps one expert per active dataset in count, so its capacity matches
+    M, but its experts are generic and never assigned a dataset.
+    """
+    if architecture in BASIC_MOE_ARCHITECTURES:
+        return [f"expert_{index}" for index in range(len(dataset_names))]
+    return list(dataset_names)
+
+
 def bank_kind_for_architecture(architecture: str) -> str:
     if architecture in PRIVATE_ENCODER_ARCHITECTURES:
         return "private_encoder"
@@ -303,7 +317,7 @@ def build_model(
     bank_kind = bank_kind_for_architecture(architecture)
     bank = build_expert_bank(
         bank_kind,
-        list(dataset_names),
+        expert_names_for_architecture(architecture, dataset_names),
         expert_input_dim(architecture, encoder.latent_dim, model_cfg),
         len(class_names),
         model_cfg,

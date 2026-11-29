@@ -1,7 +1,7 @@
 """Gate: latent ``z`` -> softmax weights over the experts.
 
 The gate never receives dataset identity as an input. How it is trained is
-selected in Stage C: from the task loss (M, A1, A3) or only from a
+selected in Stage C: from the task loss (M, B1, A1, A3) or only from a
 dataset-ID cross-entropy (the B3 router). ``UniformGate`` (A2) has no
 parameters and gives every expert the same weight.
 """

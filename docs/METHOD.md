@@ -56,8 +56,15 @@ highest mixed probability is predicted.
 
 ## Baselines
 
-B2 and B3 start from M's Stage-A encoder of the same seed.
+B1, B2 and B3 start from M's Stage-A encoder of the same seed.
 
+* **B1 generic MoE (22,420).** Same architecture, gate and reliability matrix
+  as M, and the same Stage C (gate and R trained on the task loss, encoder and
+  experts frozen), but Stage B trains each expert on a random stream of pooled
+  rows whose length equals the i-th largest dataset (the same exposure M's
+  experts get), with pooled class weights. No expert is ever assigned a
+  dataset; the experts are named `expert_0` to `expert_3`. B1 isolates the
+  effect of dataset-specific experts at equal size, exposure and training.
 * **B2 capacity-matched pooled MLP (22,419).** One classifier: M's frozen
   encoder plus a head 64-61-48-22. The two widths are chosen by a deterministic
   search for the total parameter count closest to M's. Stage B trains the

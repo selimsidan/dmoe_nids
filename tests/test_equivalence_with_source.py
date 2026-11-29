@@ -69,7 +69,7 @@ SOURCE_ARCHITECTURE = {  # A3 is new in the release; its source counterpart is t
 }
 
 
-@pytest.mark.parametrize("condition", ["M", "B2", "B3"])  # A1 (no encoder) and A2 (uniform) have no source counterpart
+@pytest.mark.parametrize("condition", ["M", "B1", "B2", "B3"])  # A1 (no encoder) and A2 (uniform) have no source counterpart
 def test_build_model_matches_source(condition, tmp_path):
     from dmoe.training.campaign import load_campaign
     from dmoe.training.config import load_config
@@ -83,7 +83,7 @@ def test_build_model_matches_source(condition, tmp_path):
     assert torch.equal(probs, source["probs"])
 
 
-def test_split_assignment_matches_source(tmp_path):
+def test_split_assignment_matches_source(tmp_path, monkeypatch):
     """Same CSV, same split seed: the release writes exactly the source's split arrays."""
     sys.path.insert(0, os.path.dirname(__file__))
     from synthetic import write_dataset
@@ -99,7 +99,7 @@ def test_split_assignment_matches_source(tmp_path):
     mapping = base["data"]["label_mapping"][name]
     from dmoe.data.registry import FEATURE_COLUMNS
 
-    os.environ["NIDS_DATA_DIR"] = str(tmp_path / "data")
+    monkeypatch.setenv("NIDS_DATA_DIR", str(tmp_path / "data"))  # restored after the test
     prepared = release.prepare_dataset(DatasetSpec(name), mapping, FEATURE_COLUMNS, base["data"]["split"], 0,
                                        str(tmp_path / "release"), 300)
     script = textwrap.dedent(f"""

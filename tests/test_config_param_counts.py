@@ -7,7 +7,7 @@ from dmoe.training.campaign import load_campaign
 from dmoe.training.config import load_config
 
 CLASSES = ["Benign", *[f"class_{i}" for i in range(21)]]
-EXPECTED = {"M": 22420, "B2": 22419, "B3": 22332, "A1": 22284, "A2": 20120, "A3": 80020}
+EXPECTED = {"M": 22420, "B1": 22420, "B2": 22419, "B3": 22332, "A1": 22284, "A2": 20120, "A3": 80020}
 
 
 def _model(condition):
@@ -34,7 +34,7 @@ def test_b2_head_widths():
 
 def test_campaign_lists_all_conditions_in_dependency_order():
     campaign = load_campaign()
-    assert campaign.condition_ids == ["M", "B2", "B3", "A1", "A2", "A3"]
+    assert campaign.condition_ids == ["M", "B1", "B2", "B3", "A1", "A2", "A3"]
     assert campaign.seeds == [0, 1, 2, 3, 4]
     assert campaign.split_mode == "fixed" and campaign.split_seed == 0
 
@@ -89,6 +89,9 @@ KEPT_RUN_HASHES = {
     ("B3", 3): "f85b043b7666b988", ("B3", 4): "6cc331de16479f9a",
     ("A3", 0): "67cff7afe694aeaf", ("A3", 1): "33352f068049f4f0", ("A3", 2): "d3e0ed335bf5df76",
     ("A3", 3): "fc0b09ac1f6c8fd4", ("A3", 4): "1d1c12075bd69be5",
+    # B1 was trained with the initial release (9e30315) and restored to the campaign unchanged.
+    ("B1", 0): "4ca05281b1a7d987", ("B1", 1): "83b1de1c6ab8e310", ("B1", 2): "e0399a7bcf62a7c6",
+    ("B1", 3): "5d4fbade15feb7c4", ("B1", 4): "1eff5a0da39cdd34",
 }
 
 

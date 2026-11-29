@@ -3,7 +3,7 @@
 Examples:
   python scripts/run_campaign.py                         # plan for all conditions and seeds
   python scripts/run_campaign.py --only M --seeds 0 1 --execute
-  python scripts/run_campaign.py --only B2 B3 --execute --runs-per-session 2
+  python scripts/run_campaign.py --only B1 B2 B3 --execute --runs-per-session 2
 """
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-# The paper campaign: 6 conditions x the seeds below. Units run seed-major
+# The paper campaign: 7 conditions x the seeds below. Units run seed-major
 # and, within a seed, in the order listed, so M's Stage A/B exist before the
 # conditions that reuse them. Any seed list works on the command line
 # (--seeds 3 4); completed units are skipped.
@@ -18,6 +18,9 @@ bootstrap_resamples: 1000
 conditions:
   - id: M
     config: method/M_dataset_expert_moe.yaml
+  - id: B1
+    config: baselines/B1_generic_moe.yaml
+    depends_on: {stage_a: M}
   - id: B2
     config: baselines/B2_capacity_matched_pooled_mlp.yaml
     depends_on: {stage_a: M}

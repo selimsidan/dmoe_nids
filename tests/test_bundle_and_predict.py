@@ -16,7 +16,7 @@ def _bundle_dir(root, condition, seed=0):
     return os.path.join(root, "runs", condition, f"seed{seed}", "bundle")
 
 
-@pytest.mark.parametrize("condition", ["M", "B2", "B3", "A1", "A2", "A3"])
+@pytest.mark.parametrize("condition", ["M", "B1", "B2", "B3", "A1", "A2", "A3"])
 def test_bundle_reproduces_saved_test_predictions(trained, condition):
     bundle = load_bundle(_bundle_dir(trained["output"], condition))
     record = PredictionRecord.load(os.path.join(trained["output"], "runs", condition, "seed0", "eval", "test", "Test_Predictions.npz"))

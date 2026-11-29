@@ -126,7 +126,7 @@ def test_notebook_structure(name):
             compile(cell.source, name, "exec")
     if name == "01_reproduce_all":
         assert namespace["EXECUTE"] is False and namespace["RUNS_PER_SESSION"] is None
-        assert namespace["CONDITIONS"] == ["M", "B2", "B3", "A1", "A2", "A3"]
+        assert namespace["CONDITIONS"] == ["M", "B1", "B2", "B3", "A1", "A2", "A3"]
         assert namespace["SEEDS"] == [0, 1, 2, 3, 4]
 
 

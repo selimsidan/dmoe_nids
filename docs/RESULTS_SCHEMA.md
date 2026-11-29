@@ -67,7 +67,8 @@ auc_method` (`origin_datasets`: the datasets where the class occurs, `|`-separat
 ### Routing (MoE conditions)
 * `Gate_By_Dataset.csv`: `origin, rows, own_expert_top_fraction,
   mean_gate_entropy, mean_max_gate, mean_gate__<expert>...`
-  (`own_expert_top_fraction` only for dataset-named experts; empty for A2,
+  (`own_expert_top_fraction` only for dataset-named experts, so empty for B1,
+  whose generic experts own no dataset, and for A2,
   whose equal weights have no top expert).
 * `Expert_Utilization.csv`: `expert, argmax_rows, argmax_fraction,
   argmax_fraction__<origin>...`
@@ -79,7 +80,7 @@ auc_method` (`origin_datasets`: the datasets where the class occurs, `|`-separat
 * For A2 only `Gate_By_Dataset.csv` and `Expert_Performance_By_Dataset.csv`
   are written (no utilization or route tables, no reliability matrix).
   B2 has no routing files.
-* `Class_Conditional_Reliability.csv` (M, A1, A3): `expert, class,
+* `Class_Conditional_Reliability.csv` (M, B1, A1, A3): `expert, class,
   reliability_logit, reliability_only_expert_preference` (softmax of R over
   experts for that class).
 * `figures/Gate_Mass_Heatmap`, `figures/Route_Confusion`,
@@ -167,11 +168,11 @@ versions of the code remain readable.
 
 ## Paper exhibits: `paper/`
 
-`Table_Main` (M against B2 and B3), `Table_Ablations` (M against A1, A2, A3,
+`Table_Main` (M against B1, B2 and B3), `Table_Ablations` (M against A1, A2, A3,
 with the paired difference from M), `Table_Per_Dataset`, `Table_Per_Class`
 (`.tex` and `.csv` with unrounded numbers), `Figure_Routing_<condition>` and
-`Figure_Confusion_<condition>` (`.pdf`, `.png`). Only the conditions M, B2,
-B3, A1, A2 and A3 are read.
+`Figure_Confusion_<condition>` (`.pdf`, `.png`). Only the conditions M, B1,
+B2, B3, A1, A2 and A3 are read.
 
 ## Data cache: `cache/` (not committed)
 

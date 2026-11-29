@@ -1,7 +1,9 @@
 """Expert banks for the MoE conditions.
 
-``DatasetExpertBank`` holds one ``Expert`` per active dataset (M, A1, A2, B3).
-In M, A2 and B3 an expert is linear on the 64-wide encoder output; in A1 it
+``DatasetExpertBank`` holds one ``Expert`` per active dataset (M, A1, A2, B3)
+or, for the generic MoE (B1), the same number of experts with no dataset
+assigned (named ``expert_0`` ... ``expert_3``).
+In M, B1, A2 and B3 an expert is linear on the 64-wide encoder output; in A1 it
 reads the 47 standardized features through one hidden layer (47-73-22).
 Every expert predicts the full 22-class vocabulary.
 
