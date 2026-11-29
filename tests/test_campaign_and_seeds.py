@@ -5,8 +5,9 @@ import os
 import pytest
 
 from dmoe.training.campaign import (
-    load_campaign, missing_dependencies, plan_units, resolve_unit_config, stages_for,
+    load_campaign, missing_dependencies, plan_units, resolve_unit_config, stages_for, unit_complete,
 )
+from synthetic import FAST_OVERRIDES
 from dmoe.training.config import CAMPAIGN_CONFIG, config_hash, load_yaml
 
 
@@ -18,9 +19,10 @@ def test_units_are_seed_major_with_m_first(tmp_path):
     ]
     b3 = next(u for u in units if u.condition == "B3" and u.seed == 3)
     assert b3.waits_for == ["M seed 3 Stage A", "M seed 3 Stage B"] and not b3.missing
-    a1 = next(u for u in units if u.condition == "A1" and u.seed == 3)
-    assert a1.waits_for == [] and a1.missing == [] and a1.stages == ["B", "C"]  # no encoder, no Stage A, nothing from M
-    assert missing_dependencies(campaign, "A1", 3, str(tmp_path)) == []
+    for condition in ("A1", "A2"):  # both reuse M's Stage A and B and train (or assemble) only Stage C
+        unit = next(u for u in units if u.condition == condition and u.seed == 3)
+        assert unit.waits_for == ["M seed 3 Stage A", "M seed 3 Stage B"] and not unit.missing
+        assert unit.stages == ["C"]
 
 
 def test_missing_parent_is_named(tmp_path):
@@ -34,27 +36,15 @@ def test_missing_parent_is_named(tmp_path):
 def test_stage_reuse_per_condition():
     campaign = load_campaign()
     expected = {"M": ["A", "B", "C"], "B1": ["B", "C"], "B2": ["B", "C"], "B3": ["C"],
-                "A1": ["B", "C"], "A2": ["C"], "A3": ["B", "C"]}
-    from dmoe.training.campaign import condition_stages
-
-    assert {c: condition_stages(campaign, c) for c in expected} == expected
+                "A1": ["C"], "A2": ["C"], "A3": ["B", "C"]}
+    assert {c: stages_for(campaign.entry(c)) for c in expected} == expected
 
 
-def test_identity_encoder_removes_stage_a_and_rejects_a_stage_a_dependency():
-    from dmoe.training.campaign import ConditionEntry
-
-    entry = ConditionEntry("X", "x.yaml")
-    assert stages_for(entry, identity_encoder=True) == ["B", "C"]
-    with pytest.raises(ValueError, match="cannot depend on a Stage A"):
-        stages_for(ConditionEntry("X", "x.yaml", {"stage_a": "M"}), identity_encoder=True)
-
-
-def test_a1_runs_alone(tmp_path):
-    """Planning A1 by itself on an empty output root: nothing blocked, nothing to wait for."""
-    units = plan_units(load_campaign(), ["A1"], [0, 1], output_root=str(tmp_path))
-    assert [(u.status, u.stages, u.waits_for, u.missing) for u in units] == [("pending", ["B", "C"], [], [])] * 2
-    config = resolve_unit_config(load_campaign(), "A1", 0, output_root=str(tmp_path))
-    assert "stage_a_checkpoint" not in config["training"] and config["run"]["depends_on"] == {}
+def test_a2_reuses_m_stage_a_and_b_of_the_same_seed(tmp_path):
+    config = resolve_unit_config(load_campaign(), "A2", 3, output_root=str(tmp_path))
+    assert config["run"]["depends_on"] == {"stage_a": "M", "stage_b": "M"}
+    for key, stage in (("stage_a_checkpoint", "stage_A"), ("stage_b_checkpoint", "stage_B")):
+        assert os.path.join("M", "seed3", "checkpoints", stage) in config["training"][key]
 
 
 def test_any_seed_list_resolves(tmp_path):
@@ -164,13 +154,11 @@ def test_reused_condition_id_with_old_checkpoints_is_refused(trained, tmp_path, 
 
     roots = set_roots(monkeypatch, str(tmp_path))
     roots["data"] = trained["data"]
-    for condition in ("M", "A2"):
-        shutil.copytree(os.path.join(trained["output"], "runs", condition), os.path.join(roots["output"], "runs", condition))
+    shutil.copytree(os.path.join(trained["output"], "runs", "M"), os.path.join(roots["output"], "runs", "M"))
+    # The uniform average was called A2 before the renumbering; its folder must not pass as the new A2.
+    shutil.copytree(os.path.join(trained["output"], "runs", "A1"), os.path.join(roots["output"], "runs", "A2"))
     stale = os.path.join(roots["output"], "runs", "A2", "seed0")
-    os.remove(os.path.join(stale, "manifest.json"))
-    contract = os.path.join(stale, "checkpoints", "run_contract.json")
-    value = json.load(open(contract))
-    value["architecture"] = "moe_dataset_soft"  # what the old A2 was
-    json.dump(value, open(contract, "w"))
-    with pytest.raises(ValueError, match="Run contract changed"):
+    assert not unit_complete(load_campaign(), "A2", 0, roots["output"], FAST_OVERRIDES)  # config hash differs
+    with pytest.raises(ValueError, match="Run contract changed.*Move that run directory"):
         train_unit("A2", 0, roots)
+    assert os.path.isfile(os.path.join(stale, "checkpoints", "stage_C", "stage_c_full.pt"))  # nothing deleted

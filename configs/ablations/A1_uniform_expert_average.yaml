@@ -1,4 +1,4 @@
-condition: A2
+condition: A1
 display_name: No gating (uniform expert average)
 role: ablation
 description: >

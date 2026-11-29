@@ -1,8 +1,8 @@
 """Gate: latent ``z`` -> softmax weights over the experts.
 
 The gate never receives dataset identity as an input. How it is trained is
-selected in Stage C: from the task loss (M, B1, A1, A3) or only from a
-dataset-ID cross-entropy (the B3 router). ``UniformGate`` (A2) has no
+selected in Stage C: from the task loss (M, B1, A3) or only from a
+dataset-ID cross-entropy (the B3 router). ``UniformGate`` (A1, A2) has no
 parameters and gives every expert the same weight.
 """
 from __future__ import annotations
@@ -30,7 +30,7 @@ class Gate(nn.Module):
 
 
 class UniformGate(nn.Module):
-    """Parameter-free gate: weight ``1 / num_experts`` for every expert on every row (A2)."""
+    """Parameter-free gate: weight ``1 / num_experts`` for every expert on every row (A1, A2)."""
 
     def __init__(self, num_experts: int) -> None:
         super().__init__()

@@ -2,7 +2,8 @@
 
 ``gate_supervision`` selects the router's training signal:
 
-* ``none``: task loss only (M, B1, A1, A3; A2 has no trainable gate).
+* ``none``: task loss only (M, B1, A3; A1 and A2 have no trainable gate, and in
+  A2 the task loss trains only the reliability matrix).
 * ``damex``: dataset-ID cross-entropy only; the task-loss gradient into the
   gate is cut by detaching the gate weights in the task path (baseline B3).
 * ``light_aux`` / ``hard``: task loss plus a dataset-ID auxiliary term

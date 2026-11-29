@@ -97,34 +97,54 @@ the full validation one. It is reported separately from the main results
 
 ## Ablations
 
-* **A1 no shared encoder, capacity matched (22,284).** M without the shared
-  encoder: the gate and the four dataset experts read the 47 standardized
-  features directly (an identity encoder with no parameters), so there is no
-  Stage A and no representation learning shared across datasets. The
-  parameters M spends on its encoder (14,400) go to the experts instead: each
-  expert is 47-73-22 (one hidden layer, ReLU, dropout 0.2; 5,132 parameters)
-  instead of M's linear 64-22 (1,430). The gate keeps M's shape on the wider
-  input, 47-32-4 (1,668), and R is unchanged (4 x 22 = 88). Total
-  4 x 5,132 + 1,668 + 88 = 22,284, 0.6% below M's 22,420 (a hidden width of
-  73 is the closest; 74 would give 22,580, 0.7% above). Forward cost: 21,780
-  multiply-accumulates per row against M's 22,016.
-  Stage B is M's: each expert trains only on its own dataset's training rows,
-  with that dataset's class weights, for 10 epochs, here on the standardized
-  features. Stage C is M's: experts frozen, gate and R trained on all pooled
-  rows with the same loss, load-balance weight 0.1, reliability penalty 1e-4,
-  patience and selection rule. None of M's hyperparameters were retuned for
-  A1; this was fixed before A1 was run. A1 reuses nothing from M and depends on
-  no other condition. As in M, Stage C runs the frozen modules in training
-  mode, so the experts' dropout (0.2, after the hidden layer) is active while
-  the gate trains and off at evaluation and prediction; M's experts are
-  linear, so for M this concerns only the encoder's dropout.
-* **A2 no gating, uniform expert average (20,120).** M's Stage-A encoder and
-  M's four Stage-B experts of the same seed, combined with fixed equal weights:
-  `combined = (1/4) * sum_d softmax(expert_logits_d)`. No gate network, no
+A1 and A2 isolate what M's mixing contributes. Both reuse M's Stage-A encoder
+and M's four Stage-B experts of the same seed unchanged, so they differ from M
+only in how the frozen experts are combined. For a row x, expert d gives
+class probabilities p_d(c|x), the gate gives weights g_d(x), and M scores
+class c as
+
+    w_dc(x)  = softmax_over_experts( log g_d(x) + R[d, c] )
+    score_c  = sum_d w_dc(x) p_d(c|x), renormalized over classes.
+
+* **A1 no gating, uniform expert average (20,120).** Fixed equal weights:
+  `combined = (1/4) * sum_d softmax(expert_logits_d)`. No gate, no
   reliability matrix R, no Stage-C training and no validation-based
-  selection; this is M's mixture with the gate weights fixed at 1/4 and R = 0.
-  It is not capacity matched: M's gate (2,212) and R (88) are absent and
-  nothing is added elsewhere.
+  selection; this is M's mixture with g = 1/4 and R = 0. Not capacity matched:
+  M's gate (2,212) and R (88) are absent and nothing is added elsewhere.
+* **A2 static class mixture, no per-row gate (20,208).** M's mixture with the
+  gate g(x) removed. Each class keeps its own fixed blend of the experts,
+  `w_dc = softmax_over_experts(R[d, c])`, the same for every row: a class can
+  still be entrusted mainly to one expert (for example Theft to the BoT-IoT
+  expert), but nothing about the specific row can change the blend. In the
+  code the gate is the parameter-free uniform gate, so `log g_d = log(1/4)` is
+  the same for every expert and cancels in the softmax. Only R (4 x 22 = 88,
+  initialized to zero) is trained, in a Stage C that is M's in every other
+  respect: encoder and experts frozen (run in training mode, as in M), all
+  pooled training rows, the same class-weighted negative log likelihood, the
+  R penalty 1e-4 x mean(R squared), Adam with learning rate 1e-3, up to 30
+  epochs, and the epoch with the best validation macro-F1 kept (patience 5).
+  The load-balance term is dropped (`lambda_balance: 0`), since there is no
+  gate whose use could be balanced (with a uniform gate it is identically
+  zero anyway). As in M, the untrained starting point (epoch 0, R = 0) is not
+  a selection candidate. Not capacity matched: M's gate (2,212) is absent.
+  At R = 0, A2 is exactly A1 (the renormalization is then the identity).
+
+This gives a two-step decomposition of M over the uniform average:
+
+* **A1 -> A2:** what learning which expert to trust for each class buys.
+* **A2 -> M:** what the learned per-row gate adds on top of that. This step
+  removes the per-row routing together with the gate's 2,212 parameters (per-row
+  routing needs a gate, so the two cannot be separated), and M's R is trained
+  jointly with its gate, so it is not A2's R plus a gate. The step therefore
+  measures what the learned gate buys, not routing alone.
+
+The per-class view of both steps is in `summary/Ablation_Per_Class*.csv` and
+`paper/Table_Ablation_Per_Class` and `Table_Ablation_Foreign_FP`: per-class F1
+and precision with the paired per-class differences of each step, and the
+per-class foreign false positives (test rows of datasets that do not contain
+the class, predicted as that class). `paper/Figure_Static_Weights_A2` shows
+A2's learned blend softmax(R) per class.
+
 * **A3 private encoders (80,020).** Each expert owns a full 47-128-64 encoder
   and the gate uses a separate encoder of the same shape. All five encoders
   start from M's Stage-A weights; in Stage B each private encoder trains
@@ -132,9 +152,24 @@ the full validation one. It is reported separately from the main results
   encoders and heads frozen). A3 is **not** capacity matched (about 3.6 times
   M); its parameter count is reported next to its results.
 
-Expected readings, written before the final runs: TODO (author).
-* A1: TODO
-* A2: TODO
+Expected readings, written before the final runs (A2 expectation recorded on
+2026-11-29, before any A2 run):
+
+* A1: the uniform average loses clearly to M. Its failure is not only about
+  classes shared across datasets such as Benign: experts from other datasets
+  confidently predict their own dataset's classes. On a ToN-IoT row the
+  UNSW-NB15 expert may say "Exploits, 0.9", and with equal weights that vote
+  goes through.
+* A2: recovers only part of the gap between A1 and M and stays clearly below
+  M (confidence: high). Exploits exists only in UNSW-NB15, so the static
+  mixture must give the UNSW-NB15 expert a high weight for Exploits, or it
+  could not detect real UNSW-NB15 Exploits; that same weight lets the
+  confident wrong vote through on ToN-IoT rows. A fixed blend cannot resolve
+  this conflict; only something that looks at the row, like the gate, can
+  silence the UNSW-NB15 expert on ToN-IoT data. A2's losses against M should
+  concentrate on attack classes that exist in only one dataset (as foreign
+  false positives, so as lower precision) and on shared classes such as
+  Benign.
 * A3: TODO
 
 ## Choices made on validation data in development

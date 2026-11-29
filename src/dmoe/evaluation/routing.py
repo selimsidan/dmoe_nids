@@ -7,8 +7,11 @@ Outputs (all in the split's evaluation directory):
   of rows whose top expert is the dataset's own expert (dataset-named experts
   with a non-constant gate only).
 
-For A2 (constant equal weights) only ``Gate_By_Dataset.csv`` and
-``Expert_Performance_By_Dataset.csv`` are written.
+With a constant gate (A1 and A2, equal weights on every row) only
+``Gate_By_Dataset.csv``, ``Expert_Performance_By_Dataset.csv`` and, for A2,
+the reliability matrix are written; in A2 R alone sets the expert weights,
+``softmax_over_experts(R[:, c])`` (the ``reliability_only_expert_preference``
+column and the ``Static_Class_Weights`` heatmap).
 * ``Expert_Utilization.csv``: how many rows each expert wins by argmax.
 * ``Route_Confusion.csv``: origin dataset (rows) against top expert (columns).
 * ``Expert_Performance_By_Dataset.csv``: every expert evaluated alone on every origin.
@@ -35,7 +38,7 @@ def _atomic_csv(frame: pd.DataFrame, path: str, index: bool = False) -> None:
 
 
 def gate_is_constant(record: PredictionRecord) -> bool:
-    """True for A2's uniform average: every row gives every expert the same weight."""
+    """True for A1 and A2 (uniform gate): every row gives every expert the same weight."""
     return record.gate is not None and bool(np.all(record.gate == record.gate[:1, :1]))
 
 
@@ -123,11 +126,24 @@ def write_routing_outputs(record: PredictionRecord, output_dir: str, *, figures:
     frames["gate_by_dataset"] = gate_by_dataset(record)
     _atomic_csv(frames["gate_by_dataset"], os.path.join(output_dir, "Gate_By_Dataset.csv"))
     if gate_is_constant(record):
-        # A2: fixed equal weights, so top-expert routing tables are meaningless; the
-        # per-expert performance (each expert alone on each dataset) is still written.
+        # A1 and A2: equal gate weights on every row, so top-expert routing tables are
+        # meaningless; the per-expert performance (each expert alone on each dataset) is
+        # still written, and for A2 the learned R, which alone sets the expert weights.
         if record.expert_confusion is not None:
             frames["expert_performance"] = expert_performance(record)
             _atomic_csv(frames["expert_performance"], os.path.join(output_dir, "Expert_Performance_By_Dataset.csv"))
+        if record.reliability is not None:
+            frames["reliability"] = reliability_frame(record)
+            _atomic_csv(frames["reliability"], os.path.join(output_dir, "Class_Conditional_Reliability.csv"))
+            if figures:
+                weights = frames["reliability"]["reliability_only_expert_preference"].to_numpy().reshape(
+                    len(record.expert_names), len(record.class_names))
+                fig = heatmap_figure(
+                    weights, record.expert_names, record.class_names,
+                    "Static expert weight per class, softmax over experts of R", xlabel="Class", ylabel="Expert",
+                    colorbar_label="expert weight", vmin=0.0, vmax=1.0,
+                )
+                save_figure(fig, os.path.join(output_dir, "figures"), "Static_Class_Weights_Heatmap")
         return frames
     frames["expert_utilization"] = expert_utilization(record)
     _atomic_csv(frames["expert_utilization"], os.path.join(output_dir, "Expert_Utilization.csv"))

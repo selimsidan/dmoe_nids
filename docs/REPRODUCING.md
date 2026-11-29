@@ -11,16 +11,16 @@ seeds, the split policy and which stages each condition reuses.
 | B1 generic MoE | Stage B, C | Stage A | GPU |
 | B2 capacity-matched pooled MLP | Stage B, C (head only) | Stage A | GPU |
 | B3 hard-routing two-stage baseline | Stage C (router only) | Stage A, Stage B | GPU |
-| A1 no shared encoder (capacity matched) | Stage B, C (it has no encoder, so no Stage A) | nothing | GPU |
-| A2 no gating (uniform average) | nothing (Stage C is assembled, not trained) | Stage A, Stage B | GPU or CPU |
+| A1 no gating (uniform average) | nothing (Stage C is assembled, not trained) | Stage A, Stage B | GPU or CPU |
+| A2 static class mixture | Stage C (the 4 x 22 reliability matrix R only) | Stage A, Stage B | GPU |
 | A3 private encoders | Stage B, C | Stage A (copied into every encoder) | GPU |
 
 One *unit* is one (condition, seed). Units run seed by seed
 and, within a seed, in the order above, so M of a seed always exists before
-the conditions that reuse it. Sharing M's Stage A gives B1, B2, B3, A2 and A3 the
-same encoder starting point as M, so differences come from what each condition
-changes. A1 has no encoder at all (that is the difference it tests), so it has
-no Stage A and depends on nothing.
+the conditions that reuse it. Sharing M's Stage A gives B1, B2, B3, A1, A2 and
+A3 the same encoder starting point as M, so differences come from what each
+condition changes; A1 and A2 also share M's experts, so they differ from M only
+in how the experts are combined.
 
 ```bash
 python scripts/run_campaign.py                              # plan: what is done, what is pending

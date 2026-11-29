@@ -28,9 +28,10 @@ conditions:
     config: baselines/B3_hard_routing_two_stage.yaml
     depends_on: {stage_a: M, stage_b: M}
   - id: A1
-    config: ablations/A1_no_shared_encoder.yaml    # no encoder, so no Stage A; trains its own Stage B and C
+    config: ablations/A1_uniform_expert_average.yaml   # nothing trained: Stage C is assembled
+    depends_on: {stage_a: M, stage_b: M}
   - id: A2
-    config: ablations/A2_uniform_expert_average.yaml
+    config: ablations/A2_static_class_mixture.yaml     # trains only R in Stage C
     depends_on: {stage_a: M, stage_b: M}
   - id: A3
     config: ablations/A3_private_encoders.yaml

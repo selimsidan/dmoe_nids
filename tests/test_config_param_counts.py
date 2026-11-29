@@ -7,7 +7,7 @@ from dmoe.training.campaign import load_campaign
 from dmoe.training.config import load_config
 
 CLASSES = ["Benign", *[f"class_{i}" for i in range(21)]]
-EXPECTED = {"M": 22420, "B1": 22420, "B2": 22419, "B3": 22332, "A1": 22284, "A2": 20120, "A3": 80020}
+EXPECTED = {"M": 22420, "B1": 22420, "B2": 22419, "B3": 22332, "A1": 20120, "A2": 20208, "A3": 80020}
 
 
 def _model(condition):
@@ -45,32 +45,29 @@ def test_forward_is_dataset_blind(condition):
     assert_dataset_blind_signature(model)
 
 
-def test_a1_parameter_breakdown_and_capacity_match():
-    _, model = _model("A1")
+def test_a2_parameter_breakdown():
+    """A2 is M without the gate: M's encoder (14,400) and experts (4 x 1,430) plus R (88)."""
     count = lambda module: sum(p.numel() for p in module.parameters())
-    assert count(model.encoder) == 0 and model.encoder.latent_dim == 47
-    assert [count(expert) for expert in model.expert_bank.experts] == [5132] * 4
-    assert count(model.gate) == 1668 and model.class_reliability.numel() == 88
-    assert abs(count(model) - EXPECTED["M"]) / EXPECTED["M"] < 0.01
-    from dmoe.evaluation.resource_accounting import linear_macs
-
+    _, a2 = _model("A2")
     _, m = _model("M")
-    assert linear_macs(model) == 21780 and linear_macs(m) == 22016
+    assert count(a2.encoder) == count(m.encoder) == 14400
+    assert count(a2.expert_bank) == count(m.expert_bank) == 4 * 1430
+    assert count(a2.gate) == 0 and a2.class_reliability.numel() == 88
+    assert count(m) - count(a2) == count(m.gate) == 2212
 
 
 def test_conditions_differ_from_m_only_where_documented():
     base = load_config(load_campaign().entry("M").config_path)
     a1 = load_config(load_campaign().entry("A1").config_path)
-    assert a1["architecture"] == "moe_dataset_no_encoder_class_conditional"
-    assert a1["model"]["encoder"]["kind"] == "identity"
-    assert a1["model"]["expert"] == {"hidden_dims": [73], "dropout": 0.2}
-    assert a1["model"]["gate"] == base["model"]["gate"]
-    for key in ("training", "load_balance", "data"):
+    assert a1["architecture"] == "moe_dataset_uniform"
+    for key in ("model", "training", "load_balance", "data"):
         assert a1[key] == base[key]
     a2 = load_config(load_campaign().entry("A2").config_path)
-    assert a2["architecture"] == "moe_dataset_uniform"
-    for key in ("model", "training", "load_balance", "data"):
-        assert a2[key] == base[key]
+    assert a2["architecture"] == "moe_dataset_static_class_conditional"
+    for key in ("model", "training", "data"):
+        assert a2[key] == base[key]  # same Stage C as M: loss, R penalty, optimizer, epochs, selection
+    assert a2["load_balance"] == {**base["load_balance"], "lambda_balance": 0.0}  # no gate to balance
+    assert base["load_balance"]["lambda_balance"] > 0
     b3 = load_config(load_campaign().entry("B3").config_path)
     assert b3["training"]["stage_c"]["gate_supervision"] == "damex"
     assert b3["model"]["gate"]["routing"] == "top1"
@@ -79,7 +76,9 @@ def test_conditions_differ_from_m_only_where_documented():
 
 # Config hashes recorded in the manifests of the completed paper runs of the
 # conditions that were kept when the condition set changed. If any of these
-# changes, the existing runs would count as outdated and be retrained.
+# changes, the existing runs would count as outdated and be retrained. A1 (the
+# uniform average, called A2 before the renumbering) keeps its hash too: the
+# condition header is not part of the hash.
 KEPT_RUN_HASHES = {
     ("M", 0): "691c5f123aeccb44", ("M", 1): "8408baff1c50c413", ("M", 2): "637d54e9d6450d77",
     ("M", 3): "2df5dcb3badd14d9", ("M", 4): "1c5324acd846429c",
@@ -92,6 +91,8 @@ KEPT_RUN_HASHES = {
     # B1 was trained with the initial release (9e30315) and restored to the campaign unchanged.
     ("B1", 0): "4ca05281b1a7d987", ("B1", 1): "83b1de1c6ab8e310", ("B1", 2): "e0399a7bcf62a7c6",
     ("B1", 3): "5d4fbade15feb7c4", ("B1", 4): "1eff5a0da39cdd34",
+    ("A1", 0): "b71d8829924080c6", ("A1", 1): "6f17d216356384f7", ("A1", 2): "40d1bed82fc66968",
+    ("A1", 3): "69ed1b084c3500da", ("A1", 4): "9a1918a55cf02f7f",
 }
 
 

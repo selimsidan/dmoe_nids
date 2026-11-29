@@ -108,14 +108,9 @@ def checkpoint_dir(condition: str, seed: int, output_root: str | None = None) ->
     return os.path.join(run_dir(condition, seed, output_root), "checkpoints")
 
 
-def stages_for(entry: ConditionEntry, identity_encoder: bool = False) -> list[str]:
-    """Stages a unit trains itself. A condition with an identity encoder (A1) has no Stage A."""
+def stages_for(entry: ConditionEntry) -> list[str]:
+    """Stages a unit trains itself: every stage it does not reuse from another condition."""
     stages = ["A", "B", "C"]
-    if identity_encoder:
-        if "stage_a" in entry.depends_on:
-            raise ValueError(f"condition {entry.id} has no encoder (model.encoder.kind: identity) "
-                             "and cannot depend on a Stage A")
-        stages.remove("A")
     if "stage_a" in entry.depends_on:
         stages.remove("A")
     if "stage_b" in entry.depends_on:
@@ -140,7 +135,7 @@ def resolve_unit_config(
     config["data"]["split_mode"] = campaign.split_mode
     training = config.setdefault("training", {})
     training["checkpoint_dir"] = checkpoint_dir(condition, seed, root)
-    training["stages"] = stages_for(entry, _identity_encoder(config))
+    training["stages"] = stages_for(entry)
     training["save_epoch_history"] = True
     for key, parent in entry.depends_on.items():
         stage = "A" if key == "stage_a" else "B"
@@ -184,17 +179,6 @@ def unit_complete(
 def _final_checkpoint(config: dict) -> str:
     name = BASELINE_MODEL_FILE if config["architecture"] == "matched_dense" else STAGE_C_FILE
     return stage_file(config["training"]["checkpoint_dir"], "C", name)
-
-
-def _identity_encoder(config: dict) -> bool:
-    from ..models.encoder import is_identity_encoder
-
-    return is_identity_encoder(config["model"]["encoder"])
-
-
-def condition_stages(campaign: Campaign, condition: str, overrides: list[str] | None = None) -> list[str]:
-    config = load_config(campaign.entry(condition).config_path, overrides)
-    return stages_for(campaign.entry(condition), _identity_encoder(config))
 
 
 def missing_dependencies(
@@ -246,11 +230,10 @@ def plan_units(
     order = [entry.id for entry in campaign.conditions if entry.id in selected]
     units: list[Unit] = []
     scheduled: set[tuple[str, int]] = set()
-    condition_stage_lists = {condition: condition_stages(campaign, condition, overrides) for condition in order}
     for seed in seed_list:
         for condition in order:
             entry = campaign.entry(condition)
-            stages = condition_stage_lists[condition]
+            stages = stages_for(entry)
             if unit_complete(campaign, condition, seed, output_root, overrides):
                 units.append(Unit(condition, seed, "complete", stages, [], []))
                 continue

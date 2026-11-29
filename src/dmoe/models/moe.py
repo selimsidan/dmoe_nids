@@ -3,17 +3,19 @@
 In the shared-encoder topology the encoder output ``z`` feeds both the gate and
 the experts. A bank with ``expects_raw_input=True`` (A3, private encoders)
 consumes ``x`` directly; there the model's ``encoder`` is the gate encoder.
-In A1 the encoder is the identity (``IdentityEncoder``), so ``z = x``.
 Both topologies expose the same dataset-blind ``forward(x)``::
 
     expert_probs   = softmax(expert_logits, dim=-1)                  # (B, D, C)
     combined_probs = einsum('bd,bdc->bc', gate_weights, expert_probs)  # (B, C)
     prediction     = argmax(combined_probs, dim=-1)
 
-``ClassConditionalMoEDatasetNIDS`` (M, B1, A1, A3) adds a D x C reliability
+``ClassConditionalMoEDatasetNIDS`` (M, B1, A2, A3) adds a D x C reliability
 matrix that adjusts the gate weights separately for each class. The top-1
 routing path (B3) runs only the argmax expert per row. With a ``UniformGate``
-(A2) the dense path is the plain average of the experts' probabilities.
+the dense path is the plain average of the experts' probabilities (A1); the
+class-conditional model with a ``UniformGate`` is the static class mixture
+(A2): ``log(1/D)`` is the same for every expert, so the expert weights of
+class ``c`` are ``softmax_over_experts(R[:, c])``, the same on every row.
 
 ``forward(x)`` takes exactly one argument by construction; the inference code
 asserts this with ``inspect.signature`` (``dmoe.inference.bundle``).

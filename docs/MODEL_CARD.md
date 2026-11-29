@@ -16,7 +16,8 @@ networks unlike the four source datasets.
   accepted.
 * **Output:** the predicted class (one of 22), its probability, optionally all
   22 probabilities, and for MoE models the 4 gate weights and the top expert
-  (A2 gives every expert the same weight).
+  (A1 and A2 give every expert the same gate weight; A2 then reweights the
+  experts per class with its fixed matrix R).
 
 ## Bundles
 

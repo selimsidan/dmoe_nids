@@ -6,7 +6,7 @@ import pandas as pd
 import torch
 
 from dmoe.inference.bundle import load_bundle
-from dmoe.training.campaign import condition_stages, load_campaign
+from dmoe.training.campaign import load_campaign, stages_for
 from dmoe.training.config import load_config
 from dmoe.training.out_of_core_train import pooled_budget_row_batches
 
@@ -38,7 +38,7 @@ def test_b1_config_and_stages():
     assert config["training"]["stage_c"]["freeze_experts"] is True  # as in M: only gate and R train in Stage C
     assert config["training"]["stage_c"]["gate_supervision"] == "none"
     assert entry.depends_on == {"stage_a": "M"}
-    assert condition_stages(campaign, "B1") == ["B", "C"]
+    assert stages_for(campaign.entry("B1")) == ["B", "C"]
     m = load_config(campaign.entry("M").config_path)
     assert config["model"] == m["model"]  # same architecture widths as M
 

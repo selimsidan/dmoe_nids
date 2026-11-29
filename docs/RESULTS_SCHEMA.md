@@ -68,8 +68,8 @@ auc_method` (`origin_datasets`: the datasets where the class occurs, `|`-separat
 * `Gate_By_Dataset.csv`: `origin, rows, own_expert_top_fraction,
   mean_gate_entropy, mean_max_gate, mean_gate__<expert>...`
   (`own_expert_top_fraction` only for dataset-named experts, so empty for B1,
-  whose generic experts own no dataset, and for A2,
-  whose equal weights have no top expert).
+  whose generic experts own no dataset, and for A1 and A2, whose equal gate
+  weights have no top expert).
 * `Expert_Utilization.csv`: `expert, argmax_rows, argmax_fraction,
   argmax_fraction__<origin>...`
 * `Route_Confusion.csv`: `origin, top_expert, count, row_ratio`
@@ -77,18 +77,20 @@ auc_method` (`origin_datasets`: the datasets where the class occurs, `|`-separat
 * `Expert_Performance_By_Dataset.csv`: every expert evaluated alone on every
   origin: `origin, expert, is_assigned_expert` and the overall metrics
   without AUCs.
-* For A2 only `Gate_By_Dataset.csv` and `Expert_Performance_By_Dataset.csv`
-  are written (no utilization or route tables, no reliability matrix).
-  B2 has no routing files.
-* `Class_Conditional_Reliability.csv` (M, B1, A1, A3): `expert, class,
+* For A1 and A2 only `Gate_By_Dataset.csv` and
+  `Expert_Performance_By_Dataset.csv` are written, plus for A2 the
+  reliability matrix and `figures/Static_Class_Weights_Heatmap` (no
+  utilization or route tables). B2 has no routing files.
+* `Class_Conditional_Reliability.csv` (M, B1, A2, A3): `expert, class,
   reliability_logit, reliability_only_expert_preference` (softmax of R over
-  experts for that class).
+  experts for that class; for A2 this is exactly the fixed expert weight of
+  the class).
 * `figures/Gate_Mass_Heatmap`, `figures/Route_Confusion`,
   `figures/Class_Reliability_Heatmap`.
 
 ### `eval/<split>/<Split>_Predictions.npz` (not committed)
 `y_true` int16, `y_pred` int16, `dataset_idx` uint8, `confidence` float16,
-`gate` float16 (rows x experts, MoE only; constant 0.25 for A2), `roc_positive`/`roc_negative`
+`gate` float16 (rows x experts, MoE only; constant 0.25 for A1 and A2), `roc_positive`/`roc_negative`
 int64 (datasets x classes x bins score histograms), `expert_confusion` int64
 (datasets x experts x classes x classes), `reliability` float32 (when
 present), `header` (JSON: class, dataset and expert names, per-dataset class
@@ -107,8 +109,7 @@ _epochs_completed, _wall_seconds, _selected_epoch`, totals), and test
 inference cost (`test_inference_wall_seconds`, `test_inference_rows_per_second`,
 `test_inference_microseconds_per_row`, `test_inference_device`,
 `test_peak_memory_bytes`).
-A1 has no encoder: `encoder_parameters` is 0 and its Stage-A columns are empty
-(it has no Stage A); its Training_History.csv holds Stage B and C only.
+For A2, `gate_router_parameters` and `trainable_parameters` are both 88 (R only).
 
 ### `eval/Bias_Tuning.json` (supplementary)
 Per-class offsets fitted on validation for macro-F1 and applied to test
@@ -155,6 +156,19 @@ versions of the code remain readable.
   discordant rows, otherwise chi-square with continuity correction).
 * `Recommended_Seeds.csv`: `condition, recommended_seed, val_macro_f1, rule,
   seeds_considered, advertised`.
+* `Ablation_Per_Class.csv` (A1, A2 and M; written when at least one step of
+  the decomposition A1 -> A2 -> M is complete): `condition, class,
+  origin_datasets, dataset_count, metric, mean, sd, min, max, n, seeds,
+  ci95_low, ci95_high` for the metrics `f1`, `precision`, `recall`,
+  `foreign_false_positives` (test rows of datasets that do not contain the
+  class, predicted as that class; a dataset contains a class when it occurs in
+  that dataset's split) and `foreign_false_positive_rate` (divided by the
+  test rows of those datasets; empty for classes found in every dataset).
+* `Ablation_Per_Class_Paired.csv`: `reference, condition, class,
+  origin_datasets, metric, difference_*`, `n_common_seeds, common_seeds,
+  seeds_favoring_reference` for the steps A2 minus A1 and M minus A2 (the
+  difference is reference minus condition, on common seeds), and
+  `Ablation_Per_Class_Paired_Per_Seed.csv` per seed.
 * `Summary_Info.json`: seeds per condition, warnings, split signatures.
 * Supplementary, from `scripts/bias_tuning.py`: `Bias_Tuning_Per_Seed.csv`
   (`condition, seed, origin, metric, raw, tuned, gain`),
@@ -169,10 +183,14 @@ versions of the code remain readable.
 ## Paper exhibits: `paper/`
 
 `Table_Main` (M against B1, B2 and B3), `Table_Ablations` (M against A1, A2, A3,
-with the paired difference from M), `Table_Per_Dataset`, `Table_Per_Class`
-(`.tex` and `.csv` with unrounded numbers), `Figure_Routing_<condition>` and
-`Figure_Confusion_<condition>` (`.pdf`, `.png`). Only the conditions M, B1,
-B2, B3, A1, A2 and A3 are read.
+with the paired difference from M), `Table_Per_Dataset`, `Table_Per_Class`,
+`Table_Ablation_Per_Class` (per-class F1 of A1, A2 and M and the paired
+per-class F1 and precision differences A2 minus A1 and M minus A2; classes
+found in one dataset first), `Table_Ablation_Foreign_FP` (per-class foreign
+false positives of A1, A2 and M) (`.tex` and `.csv` with unrounded numbers),
+`Figure_Routing_<condition>`, `Figure_Confusion_<condition>` and
+`Figure_Static_Weights_A2` (A2's softmax(R) per class, mean over seeds)
+(`.pdf`, `.png`). Only the conditions M, B1, B2, B3, A1, A2 and A3 are read.
 
 ## Data cache: `cache/` (not committed)
 

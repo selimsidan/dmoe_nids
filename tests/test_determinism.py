@@ -31,15 +31,11 @@ def test_different_seed_differs(trained):
 
 
 def test_dependent_conditions_reuse_m_weights(trained):
-    """B3 and A2 use M's Stage A+B of the same seed unchanged; A1 has no encoder and its own experts."""
+    """B3, A1 and A2 use M's Stage A+B of the same seed unchanged."""
     root = trained["output"]
     m_bank = torch.load(os.path.join(root, "runs", "M", "seed0", "checkpoints", "stage_B", "stage_b_expert_bank.pt"))["expert_bank_state"]
     m_encoder = torch.load(os.path.join(root, "runs", "M", "seed0", "checkpoints", "stage_A", "stage_a_encoder.pt"))["encoder_state"]
-    for condition in ("B3", "A2"):
+    for condition in ("B3", "A1", "A2"):
         state = _stage_c(root, condition, 0)
         assert all(torch.equal(state[f"expert_bank.{k}"], v) for k, v in m_bank.items()), condition
         assert all(torch.equal(state[f"encoder.{k}"], v) for k, v in m_encoder.items()), condition
-    a1 = _stage_c(root, "A1", 0)
-    assert not any(key.startswith("encoder.") for key in a1)  # identity encoder: no weights
-    assert a1["expert_bank.experts.0.net.0.weight"].shape == (73, 47)  # its own 47-73-22 experts
-    assert m_bank["experts.0.net.0.weight"].shape == (m_bank["experts.0.net.0.weight"].shape[0], 64)

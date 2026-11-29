@@ -17,7 +17,7 @@ A bundle directory holds:
 M additionally ships ``stage_a_encoder.safetensors`` and
 ``stage_b_expert_bank.safetensors`` so the conditions that reuse them can be
 retrained from its checkpoints. (Only a unit that trains its own Stage A ships
-stage weights; A1 has no encoder and no Stage A.)
+stage weights.)
 
 ``load_bundle`` verifies the file hashes and asserts that ``model.forward``
 takes exactly one argument (the features), so no dataset identity can reach

@@ -33,7 +33,7 @@ from .checkpoint import (
 from .config import CAMPAIGN_CONFIG
 from .dense_ooc import load_dense_ooc, run_dense_stage_b_ooc, run_dense_stage_c_ooc
 from .out_of_core_data import prepare_out_of_core_data
-from .model_utils import UNIFORM_GATE_ARCHITECTURES
+from .model_utils import UNTRAINED_STAGE_C_ARCHITECTURES
 from .out_of_core_train import (
     CONTRACT_FILE,
     STAGE_C_SUMMARY_FILE,
@@ -44,7 +44,6 @@ from .out_of_core_train import (
     run_stage_b_ooc,
     run_stage_c_ooc,
 )
-from ..models.encoder import is_identity_encoder
 from .reproducibility import configure_reproducibility, environment_info
 from .training_history import TRAINING_HISTORY_FILE
 
@@ -83,7 +82,9 @@ def train_unit(config: dict, context) -> torch.nn.Module:
         model = run_dense_stage_b_ooc(config, context)
         return run_dense_stage_c_ooc(config, context, model)
 
-    stage_c_function = assemble_uniform_stage_c if config["architecture"] in UNIFORM_GATE_ARCHITECTURES else run_stage_c_ooc
+    stage_c_function = (
+        assemble_uniform_stage_c if config["architecture"] in UNTRAINED_STAGE_C_ARCHITECTURES else run_stage_c_ooc
+    )
     for stage, function in (("A", run_stage_a_ooc), ("B", run_stage_b_ooc), ("C", stage_c_function)):
         if stage not in stages:
             continue
@@ -91,10 +92,7 @@ def train_unit(config: dict, context) -> torch.nn.Module:
             print(f"[run] Stage {stage} already complete; skipping", flush=True)
             continue
         function(config, context)
-    required_checkpoints = [resolve_stage_b_path(config)]
-    if not is_identity_encoder(config["model"]["encoder"]):  # A1 has no encoder and no Stage A
-        required_checkpoints.insert(0, resolve_stage_a_path(config))
-    for required in required_checkpoints:
+    for required in (resolve_stage_a_path(config), resolve_stage_b_path(config)):
         if not os.path.isfile(required):
             raise FileNotFoundError(f"missing checkpoint {required}")
     model = build_ooc_model(config, context, device)

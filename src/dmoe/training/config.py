@@ -28,7 +28,7 @@ MOE_ARCHITECTURES = {
     "moe_dataset_uniform",
     "moe_dataset_damex",
     "moe_dataset_class_conditional",
-    "moe_dataset_no_encoder_class_conditional",
+    "moe_dataset_static_class_conditional",
     "moe_dataset_private_encoders_class_conditional",
 }
 DENSE_ARCHITECTURES = {"matched_dense"}
@@ -62,8 +62,7 @@ NON_SCIENTIFIC_TRAINING_KEYS = {
     "private_stage_a_checkpoint",
 }
 CONDITION_HEADER_KEYS = {
-    "condition", "display_name", "role", "description", "expected_total_parameters",
-    "parameter_tolerance", "overrides",
+    "condition", "display_name", "role", "description", "expected_total_parameters", "overrides",
 }
 
 

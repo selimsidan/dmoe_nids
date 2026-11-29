@@ -1,4 +1,4 @@
-"""A1 (no shared encoder) and A2 (uniform expert average)."""
+"""A1 (uniform expert average), A2 (static class mixture) and the post-hoc analyses."""
 import json
 import os
 
@@ -24,31 +24,31 @@ def _test_features(root, bundle):
     return bundle.standardize(np.concatenate(raw))
 
 
-# ---------------------------------------------------------------- A2
+# ---------------------------------------------------------------- A1
 
 
-def test_a2_is_the_mean_of_m_expert_probabilities(trained):
+def test_a1_is_the_mean_of_m_expert_probabilities(trained):
     m = load_bundle(os.path.join(_run(trained["output"], "M"), "bundle"))
-    a2 = load_bundle(os.path.join(_run(trained["output"], "A2"), "bundle"))
+    a1 = load_bundle(os.path.join(_run(trained["output"], "A1"), "bundle"))
     x = torch.from_numpy(_test_features(trained["output"], m)[:300])
     with torch.no_grad():
         expected = m.model(x)["expert_probs"].mean(dim=1)
-        out = a2.model(x)
+        out = a1.model(x)
     torch.testing.assert_close(out["combined_probs"], expected, rtol=0, atol=1e-6)
     assert torch.all(out["gate_weights"] == 0.25)
-    assert sum(p.numel() for p in a2.model.gate.parameters()) == 0
-    assert not hasattr(a2.model, "class_reliability")
+    assert sum(p.numel() for p in a1.model.gate.parameters()) == 0
+    assert not hasattr(a1.model, "class_reliability")
 
 
-def test_a2_expert_confusions_equal_m(trained):
+def test_a1_expert_confusions_equal_m(trained):
     m = PredictionRecord.load(os.path.join(_run(trained["output"], "M"), "eval", "test", "Test_Predictions.npz"))
-    a2 = PredictionRecord.load(os.path.join(_run(trained["output"], "A2"), "eval", "test", "Test_Predictions.npz"))
-    np.testing.assert_array_equal(m.expert_confusion, a2.expert_confusion)
-    assert a2.reliability is None and np.all(a2.gate == np.float16(0.25))
+    a1 = PredictionRecord.load(os.path.join(_run(trained["output"], "A1"), "eval", "test", "Test_Predictions.npz"))
+    np.testing.assert_array_equal(m.expert_confusion, a1.expert_confusion)
+    assert a1.reliability is None and np.all(a1.gate == np.float16(0.25))
 
 
-def test_a2_reports_and_accounting(trained):
-    run = _run(trained["output"], "A2")
+def test_a1_reports_and_accounting(trained):
+    run = _run(trained["output"], "A1")
     test_dir = os.path.join(run, "eval", "test")
     assert not os.path.exists(os.path.join(test_dir, "Class_Conditional_Reliability.csv"))
     assert not os.path.exists(os.path.join(test_dir, "Route_Confusion.csv"))  # no top expert under equal weights
@@ -63,120 +63,99 @@ def test_a2_reports_and_accounting(trained):
     assert summary["selection_mode"] == "none" and summary["training_summary"]["optimizer_steps"] == 0
 
 
-# ---------------------------------------------------------------- A1
+# ---------------------------------------------------------------- A2
 
 
-def _a1_model():
+def _bundles(trained, *conditions):
+    return [load_bundle(os.path.join(_run(trained["output"], c), "bundle")) for c in conditions]
+
+
+def test_a2_at_zero_reliability_is_exactly_a1(trained):
+    a1, a2 = _bundles(trained, "A1", "A2")
+    x = torch.from_numpy(_test_features(trained["output"], a1)[:300])
+    with torch.no_grad():
+        a2.model.class_reliability.zero_()
+        torch.testing.assert_close(a2.model(x)["combined_probs"], a1.model(x)["combined_probs"], rtol=0, atol=1e-6)
+
+
+def test_a2_mixes_each_class_with_a_fixed_softmax_of_r(trained):
+    (a2,) = _bundles(trained, "A2")
+    x = torch.from_numpy(_test_features(trained["output"], a2)[:300])
+    with torch.no_grad():
+        out = a2.model(x)
+        reliability = a2.model.class_reliability
+        weights = torch.softmax(reliability, dim=0)  # experts x classes, the same for every row
+        scores = (weights.unsqueeze(0) * out["expert_probs"]).sum(dim=1)
+        expected = scores / scores.sum(dim=1, keepdim=True)
+    assert reliability.abs().max() > 0  # Stage C moved R away from its zero start
+    assert torch.all(out["gate_weights"] == 0.25)
+    torch.testing.assert_close(out["class_gate_weights"], weights.expand_as(out["class_gate_weights"]), rtol=0, atol=1e-6)
+    torch.testing.assert_close(out["combined_probs"], expected, rtol=0, atol=1e-6)
+
+
+def test_a2_trains_only_r_on_m_frozen_encoder_and_experts(trained):
+    from dmoe.training.campaign import load_campaign
+    from dmoe.training.config import load_config
+    from dmoe.training.model_utils import apply_stage_c_trainability
+
+    (a2,) = _bundles(trained, "A2")
+    config = load_config(load_campaign().entry("A2").config_path)
+    apply_stage_c_trainability(a2.model, config)
+    assert {name for name, p in a2.model.named_parameters() if p.requires_grad} == {"class_reliability"}
+    checkpoints = os.path.join(_run(trained["output"], "M"), "checkpoints")
+    m_encoder = torch.load(os.path.join(checkpoints, "stage_A", "stage_a_encoder.pt"))["encoder_state"]
+    m_bank = torch.load(os.path.join(checkpoints, "stage_B", "stage_b_expert_bank.pt"))["expert_bank_state"]
+    state = torch.load(os.path.join(_run(trained["output"], "A2"), "checkpoints", "stage_C", "stage_c_full.pt"))["model_state"]
+    assert all(torch.equal(state[f"encoder.{k}"], v) for k, v in m_encoder.items())
+    assert all(torch.equal(state[f"expert_bank.{k}"], v) for k, v in m_bank.items())
+    assert {k for k in state if not k.startswith(("encoder.", "expert_bank."))} == {"class_reliability"}
+
+
+def test_a2_uses_m_stage_c_selection_without_load_balance(trained):
+    run = _run(trained["output"], "A2")
+    manifest = json.load(open(os.path.join(run, "manifest.json")))
+    assert manifest["stages_trained"] == ["C"] and manifest["depends_on"] == {"stage_a": "M", "stage_b": "M"}
+    summary = json.load(open(os.path.join(run, "checkpoints", "stage_c_training_summary.json")))
+    assert summary["selection_mode"] == "best_val" and summary["best_epoch"] >= 1  # epoch 0 (R = 0) is never a candidate
+    assert manifest["selected_epochs"]["stage_c"] == summary["best_epoch"]
+    history = pd.read_csv(os.path.join(run, "Training_History.csv"))
+    stage_c = history[history["stage"] == "C"]
+    assert len(stage_c) >= 1 and (stage_c["train_balance_penalty"] == 0).all()
+    assert (stage_c["train_reliability_penalty"] > 0).all()
+    assert stage_c["train_total_loss"].to_numpy() == pytest.approx(
+        (stage_c["train_ce_loss"] + 1e-4 * stage_c["train_reliability_penalty"]).to_numpy())
+
+
+def test_a2_reports_static_weights_and_accounting(trained):
+    run = _run(trained["output"], "A2")
+    test_dir = os.path.join(run, "eval", "test")
+    reliability = pd.read_csv(os.path.join(test_dir, "Class_Conditional_Reliability.csv"))
+    totals = reliability.groupby("class")["reliability_only_expert_preference"].sum()
+    np.testing.assert_allclose(totals.to_numpy(), 1.0, atol=1e-9)
+    assert os.path.isfile(os.path.join(test_dir, "figures", "Static_Class_Weights_Heatmap.png"))
+    assert not os.path.exists(os.path.join(test_dir, "Route_Confusion.csv"))
+    record = PredictionRecord.load(os.path.join(test_dir, "Test_Predictions.npz"))
+    assert record.reliability is not None and np.all(record.gate == np.float16(0.25))
+    resources = pd.read_csv(os.path.join(run, "eval", "Resource_Accounting.csv")).iloc[0]
+    r_size = len(record.expert_names) * len(record.class_names)  # 4 x 22 = 88 on the paper data
+    assert resources["gate_router_parameters"] == r_size and resources["trainable_parameters"] == r_size
+
+
+def test_parameter_count_is_checked_at_runtime():
     from dmoe.data.registry import DATASET_NAMES
     from dmoe.inference.bundle import build_model_for_bundle
     from dmoe.training.campaign import load_campaign
     from dmoe.training.config import load_config
-
-    config = load_config(load_campaign().entry("A1").config_path)
-    model = build_model_for_bundle({"architecture": config["architecture"], "model": config["model"], "input_dim": 47,
-                                    "dataset_names": list(DATASET_NAMES), "class_names": [f"c{i}" for i in range(22)]})
-    return config, model
-
-
-def test_a1_identity_encoder():
-    from dmoe.models.encoder import IdentityEncoder
-
-    _, model = _a1_model()
-    assert isinstance(model.encoder, IdentityEncoder) and model.encoder.latent_dim == 47
-    assert sum(p.numel() for p in model.encoder.parameters()) == 0
-    x = torch.randn(5, 47)
-    assert torch.equal(model.encoder(x), x)
-    assert model.gate.net[0].in_features == 47 and model.expert_bank.experts[0].net[0].in_features == 47
-
-
-def test_a1_trains_b_and_c_without_any_stage_a(trained):
-    run = _run(trained["output"], "A1")
-    assert not os.path.exists(os.path.join(run, "checkpoints", "stage_A"))
-    manifest = json.load(open(os.path.join(run, "manifest.json")))
-    assert manifest["stages_trained"] == ["B", "C"] and manifest["depends_on"] == {}
-    assert "stage_a" not in manifest.get("checkpoints", {})
-    bundle_files = os.listdir(os.path.join(run, "bundle"))
-    assert "stage_a_encoder.safetensors" not in bundle_files and "stage_b_expert_bank.safetensors" not in bundle_files
-    stage_c = torch.load(os.path.join(run, "checkpoints", "stage_C", "stage_c_full.pt"))["model_state"]
-    assert not any(key.startswith("encoder.") for key in stage_c)
-
-
-def test_a1_stage_b_gradients_reach_only_the_trained_expert():
-    from dmoe.training.model_utils import expert_forward_one, expert_train_params
-
-    _, model = _a1_model()
-    bank = model.expert_bank
-    x, y = torch.randn(16, 47), torch.randint(0, 22, (16,))
-    torch.nn.functional.cross_entropy(expert_forward_one(bank, 2, model.encoder(x)), y).backward()
-    assert {id(p) for p in expert_train_params(bank, 2)} == {id(p) for p in bank.experts[2].parameters()}
-    for index, expert in enumerate(bank.experts):
-        has_grad = [p.grad is not None and bool(p.grad.abs().sum() > 0) for p in expert.parameters()]
-        assert all(has_grad) if index == 2 else not any(has_grad), index
-    assert all(p.grad is None for p in model.gate.parameters()) and model.class_reliability.grad is None
-
-
-def test_a1_stage_c_trains_only_gate_and_reliability(trained):
-    from dmoe.training.model_utils import apply_stage_c_trainability
-
-    config, model = _a1_model()
-    apply_stage_c_trainability(model, config)
-    trainable = {name for name, p in model.named_parameters() if p.requires_grad}
-    assert trainable == {name for name, _ in model.named_parameters() if name.startswith("gate.")} | {"class_reliability"}
-    run = _run(trained["output"], "A1")
-    stage_b = torch.load(os.path.join(run, "checkpoints", "stage_B", "stage_b_expert_bank.pt"))["expert_bank_state"]
-    stage_c = torch.load(os.path.join(run, "checkpoints", "stage_C", "stage_c_full.pt"))["model_state"]
-    assert all(torch.equal(stage_c[f"expert_bank.{k}"], v) for k, v in stage_b.items())  # experts frozen in Stage C
-
-
-def test_parameter_count_is_checked_at_runtime():
     from dmoe.training.model_utils import check_parameter_count
 
-    config, model = _a1_model()
-    assert check_parameter_count(model, config, 47, 22) == 22284
+    config = load_config(load_campaign().entry("A2").config_path)
+    model = build_model_for_bundle({"architecture": config["architecture"], "model": config["model"], "input_dim": 47,
+                                    "dataset_names": list(DATASET_NAMES), "class_names": [f"c{i}" for i in range(22)]})
+    assert check_parameter_count(model, config, 47, 22) == 20208
     assert check_parameter_count(model, config, 47, 11) is None  # other data shapes (synthetic tests): skipped
-    wrong = {**config, "condition": {**config["condition"], "expected_total_parameters": 22420}}
-    with pytest.raises(ValueError, match="22,284 parameters, the config expects 22,420"):
+    wrong = {**config, "condition": {**config["condition"], "expected_total_parameters": 20120}}
+    with pytest.raises(ValueError, match="20,208 parameters, the config expects 20,120"):
         check_parameter_count(model, wrong, 47, 22)
-    tolerant = {**config, "condition": {**config["condition"], "expected_total_parameters": 22420,
-                                        "parameter_tolerance": 0.01}}
-    assert check_parameter_count(model, tolerant, 47, 22) == 22284
-
-
-def _old_a1_contract(trained):
-    """The run contract an A1 run of the earlier condition set (M with a CE-only Stage A) wrote."""
-    contract = json.load(open(os.path.join(_run(trained["output"], "M"), "checkpoints", "run_contract.json")))
-    contract["training"]["representation"]["objective"] = "ce"
-    return contract
-
-
-def test_old_a1_checkpoints_are_rejected(trained, tmp_path):
-    from dmoe.training.campaign import load_campaign, resolve_unit_config
-    from dmoe.training.out_of_core_data import prepare_out_of_core_data
-    from dmoe.training.out_of_core_train import ensure_run_contract
-    from synthetic import FAST_OVERRIDES
-
-    config = resolve_unit_config(load_campaign(), "A1", 0, output_root=trained["output"], overrides=FAST_OVERRIDES)
-    checkpoints = config["training"]["checkpoint_dir"] = str(tmp_path / "A1" / "seed0" / "checkpoints")
-    os.makedirs(checkpoints)
-    json.dump(_old_a1_contract(trained), open(os.path.join(checkpoints, "run_contract.json"), "w"))
-    with pytest.raises(ValueError, match="Move that run directory"):
-        ensure_run_contract(config, prepare_out_of_core_data(config))
-
-
-def test_old_a1_manifest_is_not_complete(trained, tmp_path):
-    from dmoe.training.campaign import load_campaign, plan_units, resolve_unit_config, unit_complete
-    from dmoe.training.config import config_hash
-    from synthetic import FAST_OVERRIDES
-
-    campaign = load_campaign()
-    old = resolve_unit_config(campaign, "M", 0, output_root=str(tmp_path), overrides=FAST_OVERRIDES)
-    old["training"]["representation"]["objective"] = "ce"  # the earlier A1
-    run = os.path.join(str(tmp_path), "runs", "A1", "seed0")
-    os.makedirs(run)
-    json.dump({"status": "complete", "config_hash": config_hash(old)}, open(os.path.join(run, "manifest.json"), "w"))
-    assert not unit_complete(campaign, "A1", 0, str(tmp_path), FAST_OVERRIDES)
-    unit = plan_units(campaign, ["A1"], [0], output_root=str(tmp_path), overrides=FAST_OVERRIDES)[0]
-    assert unit.status != "complete"
 
 
 def test_stage_a_with_another_representation_objective_is_rejected(trained):

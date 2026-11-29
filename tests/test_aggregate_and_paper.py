@@ -119,6 +119,49 @@ def test_paper_tables(summary):
     assert numbers["params"].notna().all() and "model_size_note" not in numbers
     ablations = pd.read_csv(os.path.join(out, "Table_Ablations.csv"))
     assert list(ablations["condition"]) == ["M", "A1", "A2", "A3"]
+    assert {"Table_Ablation_Per_Class.tex", "Table_Ablation_Per_Class.csv", "Table_Ablation_Foreign_FP.tex",
+            "Figure_Static_Weights_A2.pdf", "Figure_Static_Weights_A2.png"} <= files
+    per_class = pd.read_csv(os.path.join(out, "Table_Ablation_Per_Class.csv"))
+    counts = per_class["dataset_count"].tolist()
+    assert counts.index(max(counts)) > counts.index(1) if 1 in counts else True  # one-dataset classes first
+    assert {"A1_f1_mean", "A2_f1_mean", "M_f1_mean", "f1_A2_minus_A1_mean", "f1_M_minus_A2_mean",
+            "precision_A2_minus_A1_mean", "precision_M_minus_A2_mean"} <= set(per_class.columns)
+    foreign = pd.read_csv(os.path.join(out, "Table_Ablation_Foreign_FP.csv"))
+    assert (foreign["dataset_count"] < per_class["dataset_count"].max()).all()
+
+
+def test_ablation_per_class_decomposition(summary, trained):
+    """A2 minus A1 and M minus A2 per class, on common seeds, plus foreign false positives from the predictions."""
+    from dmoe.evaluation.predictions import PredictionRecord
+
+    root, tables = summary
+    stats, paired = tables["Ablation_Per_Class"], tables["Ablation_Per_Class_Paired"]
+    assert set(stats["condition"]) == {"A1", "A2", "M"}
+    assert set(zip(paired["reference"], paired["condition"])) == {("A2", "A1"), ("M", "A2")}
+    assert (paired["n_common_seeds"] == 1).all()  # A1 and A2 have seed 0 only; M's seed 1 is not paired
+
+    def run(condition):
+        return os.path.join(root, "runs", condition, "seed0", "eval", "test")
+
+    f1 = {}
+    for condition in ("A1", "A2"):
+        frame = pd.read_csv(os.path.join(run(condition), "Per_Class_Metrics.csv"))
+        f1[condition] = frame[frame["origin"] == "ALL"].set_index("class")["f1"]
+    step = paired[(paired["reference"] == "A2") & (paired["condition"] == "A1")
+                  & (paired["metric"] == "f1")].set_index("class")
+    np.testing.assert_allclose(step["difference_mean"], (f1["A2"] - f1["A1"]).loc[step.index], atol=1e-12)
+
+    record = PredictionRecord.load(os.path.join(run("A2"), "Test_Predictions.npz"))
+    native = {d: set(record.native_classes[d]) for d in record.dataset_names}
+    predicted = [record.class_names[i] for i in record.y_pred]
+    origins = [record.dataset_names[i] for i in record.dataset_idx]
+    expected = pd.Series([p not in native[o] for p, o in zip(predicted, origins)], index=predicted)
+    expected = expected[expected].groupby(level=0).size()
+    a2 = stats[(stats["condition"] == "A2") & (stats["metric"] == "foreign_false_positives")].set_index("class")["mean"]
+    for class_name in record.class_names:
+        assert a2[class_name] == expected.get(class_name, 0), class_name
+    everywhere = [c for c in record.class_names if all(c in native[d] for d in record.dataset_names)]
+    assert all(a2[c] == 0 for c in everywhere)
 
 
 def _add_retired_condition(root) -> None:

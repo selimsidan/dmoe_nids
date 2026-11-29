@@ -12,6 +12,13 @@ ignored, not deleted) and writes:
   reference condition (M) on the seeds both have completed.
 * ``Significance.csv``: per common seed, a paired bootstrap of the test
   macro-F1 difference and McNemar's test on per-row correctness.
+* ``Ablation_Per_Class.csv``, ``Ablation_Per_Class_Paired.csv`` and
+  ``Ablation_Per_Class_Paired_Per_Seed.csv``: the per-class view of the
+  decomposition A1 (uniform average) -> A2 (static class mixture) -> M
+  (per-row gate): F1, precision, recall and foreign false positives (rows of
+  datasets that do not contain the class, predicted as that class) per
+  condition and class, and the paired per-class differences of each step
+  (A2 minus A1, M minus A2) on the seeds both conditions completed.
 * ``Recommended_Seeds.csv``: the seed with the highest **validation**
   macro-F1 per condition (ties go to the lower seed). Test results never
   enter this choice.
@@ -45,6 +52,12 @@ SUMMARY_METRICS = [
     "roc_auc_ovr_macro", "pr_auc_ovr_macro",
 ]
 PER_CLASS_METRICS = ["f1", "precision", "recall", "roc_auc_ovr", "pr_auc_ovr"]
+# The ablation decomposition, as (condition, the condition it builds on):
+# A1 -> A2 adds a learned fixed expert blend per class, A2 -> M adds the per-row gate.
+ABLATION_STEPS = [("A2", "A1"), ("M", "A2")]
+ABLATION_PER_CLASS_METRICS = [
+    "f1", "precision", "recall", "foreign_false_positives", "foreign_false_positive_rate",
+]
 
 
 @dataclass
@@ -278,6 +291,67 @@ def significance(runs: list[RunInfo], resamples: int, seed: int, reference: str 
     return pd.DataFrame(rows)
 
 
+def foreign_false_positives(record: PredictionRecord) -> pd.DataFrame:
+    """Per class: test rows of datasets that do not contain the class, predicted as that class.
+
+    A dataset contains a class when the class occurs in that dataset's split
+    (``native_classes``, the definition behind ``foreign_prediction_rate``).
+    The rate divides by the number of test rows of the datasets without the class.
+    """
+    classes, datasets = record.class_names, record.dataset_names
+    native = np.zeros((len(datasets), len(classes)), dtype=bool)
+    for d, name in enumerate(datasets):
+        for class_name in record.native_classes.get(name, []):
+            native[d, classes.index(class_name)] = True
+    dataset_idx = record.dataset_idx.astype(np.int64)
+    predicted = record.y_pred.astype(np.int64)
+    foreign = ~native[dataset_idx, predicted]
+    counts = np.bincount(predicted[foreign], minlength=len(classes))
+    exposed = (np.bincount(dataset_idx, minlength=len(datasets))[:, None] * ~native).sum(axis=0)
+    return pd.DataFrame({
+        "class": classes,
+        "foreign_false_positives": counts.astype(np.int64),
+        "rows_from_datasets_without_class": exposed.astype(np.int64),
+        "foreign_false_positive_rate": np.divide(
+            counts, exposed, out=np.full(len(classes), np.nan), where=exposed > 0),
+    })
+
+
+def ablation_per_class(runs: list[RunInfo], per_class: pd.DataFrame) -> dict[str, pd.DataFrame]:
+    """Per-class evidence for the decomposition A1 -> A2 -> M (empty when fewer than two are present)."""
+    conditions = {c for step in ABLATION_STEPS for c in step}
+    present = {r.condition for r in runs} & conditions
+    if not any(a in present and b in present for a, b in ABLATION_STEPS):
+        return {}
+    frames = []
+    for run in runs:
+        if run.condition in conditions:
+            frame = foreign_false_positives(PredictionRecord.load(run.predictions("test")))
+            frame["condition"], frame["seed"] = run.condition, run.seed
+            frames.append(frame)
+    pooled = per_class[(per_class["origin"] == "ALL") & per_class["condition"].isin(conditions)]
+    table = pooled[["condition", "seed", "class", "origin_datasets", "support", "f1", "precision", "recall"]].merge(
+        pd.concat(frames, ignore_index=True), on=["condition", "seed", "class"], how="inner", validate="one_to_one")
+    summary = summarize(table, ["condition", "class"], ABLATION_PER_CLASS_METRICS)
+    origins = table.drop_duplicates("class").set_index("class")["origin_datasets"].fillna("")
+    summary.insert(2, "origin_datasets", summary["class"].map(origins))
+    summary.insert(3, "dataset_count", summary["origin_datasets"].map(lambda v: len([x for x in str(v).split("|") if x])))
+    paired, per_seed = [], []
+    for condition, base in ABLATION_STEPS:
+        if condition in present and base in present:
+            step = table[table["condition"].isin([condition, base])]
+            rows, seeds = paired_differences(step, ["condition", "class"], ABLATION_PER_CLASS_METRICS, reference=condition)
+            paired.append(rows)
+            per_seed.append(seeds)
+    paired_frame = pd.concat(paired, ignore_index=True)
+    paired_frame.insert(3, "origin_datasets", paired_frame["class"].map(origins))
+    return {
+        "Ablation_Per_Class": summary,
+        "Ablation_Per_Class_Paired": paired_frame,
+        "Ablation_Per_Class_Paired_Per_Seed": pd.concat(per_seed, ignore_index=True),
+    }
+
+
 def recommended_seeds(runs: list[RunInfo], reference: str = REFERENCE) -> pd.DataFrame:
     """Highest validation macro-F1 per condition; ties go to the lower seed. Test is never read."""
     rows = []
@@ -376,6 +450,7 @@ def aggregate(
     tables["Paired_vs_M"], tables["Paired_vs_M_Per_Seed"] = paired, paired_seed
     tables["Significance"] = significance(runs, resamples, aggregation_seed)
     tables["Recommended_Seeds"] = recommended_seeds(runs)
+    tables.update(ablation_per_class(runs, per_class))
     params = {r.condition: r.manifest.get("total_parameters") for r in runs}
     tables["Summary_Overall"].insert(1, "total_parameters", tables["Summary_Overall"]["condition"].map(params))
     for name, frame in tables.items():

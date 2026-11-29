@@ -11,6 +11,13 @@ Files (each table as ``.tex`` and ``.csv``, each figure as ``.pdf`` and ``.png``
 * ``Table_Ablations``: M against A1 to A3 with the paired difference from M.
 * ``Table_Per_Dataset``: every condition and dataset: macro-F1, balanced accuracy, MCC, weighted-F1.
 * ``Table_Per_Class``: per-class F1 of M and the baselines.
+* ``Table_Ablation_Per_Class``: per-class F1 of A1, A2 and M, and the paired
+  per-class F1 and precision differences of the steps A1 -> A2 and A2 -> M;
+  classes found in one dataset are listed first.
+* ``Table_Ablation_Foreign_FP``: per class, the test rows of datasets that do
+  not contain the class predicted as that class, for A1, A2 and M.
+* ``Figure_Static_Weights_A2``: A2's fixed expert weight per class,
+  softmax over experts of R, averaged over seeds.
 * ``Figure_Routing_<condition>``: mean gate weight by origin dataset, averaged over seeds.
 * ``Figure_Confusion_<condition>``: test confusion matrix summed over seeds.
 
@@ -39,6 +46,11 @@ def _read(summary_dir: str, name: str) -> pd.DataFrame:
     if not os.path.isfile(path):
         raise FileNotFoundError(f"{path} is missing; run scripts/aggregate.py first")
     return pd.read_csv(path)
+
+
+def _read_optional(summary_dir: str, name: str) -> pd.DataFrame | None:
+    path = os.path.join(summary_dir, f"{name}.csv")
+    return pd.read_csv(path) if os.path.isfile(path) else None
 
 
 def _cell(mean: float, sd: float, digits: int = 4) -> str:
@@ -110,6 +122,9 @@ class Summary:
         self.per_dataset = _read(summary_dir, "Summary_Per_Dataset")
         self.per_class = _read(summary_dir, "Summary_Per_Class")
         self.paired = _read(summary_dir, "Paired_vs_M")
+        # Present only when at least one step of the ablation decomposition is complete.
+        self.ablation_per_class = _read_optional(summary_dir, "Ablation_Per_Class")
+        self.ablation_paired = _read_optional(summary_dir, "Ablation_Per_Class_Paired")
         with open(os.path.join(summary_dir, "Summary_Info.json")) as handle:
             self.info = json.load(handle)
         self.display = self.info.get("display_names", {})
@@ -196,7 +211,7 @@ def ablation_table(summary: Summary, out_dir: str) -> None:
                         "difference_vs_m_mean": diff_mean, "difference_vs_m_sd": diff_sd, "n_common_seeds": n_common})
     bold = {(i, "Macro-F1") for i in _best_rows(means)}
     caption = (f"Ablations. Test macro-F1, mean $\\pm$ SD over seeds ({_n_note(ns)}); the difference uses the seeds "
-               "both conditions completed. A2 and A3 are not capacity matched (see Params).")
+               "both conditions completed. A1, A2 and A3 are not capacity matched (see Params).")
     _write_table(pd.DataFrame(rows), pd.DataFrame(numeric), out_dir, "Table_Ablations", caption, bold)
 
 
@@ -243,6 +258,126 @@ def per_class_table(summary: Summary, out_dir: str) -> None:
         numeric.append(num)
     caption = "Per-class test F1 (all datasets pooled), mean $\\pm$ SD over seeds; best per class in bold."
     _write_table(pd.DataFrame(rows), pd.DataFrame(numeric), out_dir, "Table_Per_Class", caption, bold)
+
+
+ABLATION_STEP_CONDITIONS = ["A1", "A2", "M"]
+ABLATION_STEPS = [("A2", "A1"), ("M", "A2")]
+
+
+def _short_dataset(name: str, dataset_display: dict[str, str]) -> str:
+    label = _dataset_label(name, dataset_display)
+    return label.removeprefix("NF-").removesuffix("-v3")
+
+
+def _ablation_class_order(frame: pd.DataFrame) -> list[tuple[str, str, int]]:
+    """(class, origin_datasets, dataset_count): one-dataset classes first (by dataset), then shared ones."""
+    classes = frame.drop_duplicates("class")[["class", "origin_datasets", "dataset_count"]]
+    classes = classes.assign(origin_datasets=classes["origin_datasets"].fillna("").astype(str))
+    single = classes[classes["dataset_count"] <= 1].sort_values(["origin_datasets", "class"])
+    shared = classes[classes["dataset_count"] > 1].sort_values(["dataset_count", "class"], ascending=[False, True])
+    return [tuple(row) for row in pd.concat([single, shared])[["class", "origin_datasets", "dataset_count"]].to_numpy()]
+
+
+def _datasets_cell(origin_datasets: str, dataset_display: dict[str, str]) -> str:
+    names = [n for n in origin_datasets.split("|") if n]
+    return ", ".join(_short_dataset(n, dataset_display) for n in names) or "--"
+
+
+def _stat_lookup(frame: pd.DataFrame, condition: str, class_name: str, metric: str) -> tuple[float, float]:
+    match = frame[(frame["condition"] == condition) & (frame["class"] == class_name) & (frame["metric"] == metric)]
+    if match.empty:
+        return float("nan"), float("nan")
+    return float(match["mean"].iloc[0]), float(match["sd"].iloc[0])
+
+
+def _difference_lookup(frame: pd.DataFrame, reference: str, condition: str, class_name: str,
+                       metric: str) -> tuple[float, float, int | None, int | None]:
+    match = frame[(frame["reference"] == reference) & (frame["condition"] == condition)
+                  & (frame["class"] == class_name) & (frame["metric"] == metric)]
+    if match.empty:
+        return float("nan"), float("nan"), None, None
+    row = match.iloc[0]
+    return (float(row["difference_mean"]), float(row["difference_sd"]),
+            int(row["seeds_favoring_reference"]), int(row["n_common_seeds"]))
+
+
+def ablation_per_class_tables(summary: Summary, out_dir: str, dataset_display: dict[str, str]) -> None:
+    """Per-class view of A1 -> A2 -> M: where the learned class blend and the per-row gate gain or lose."""
+    stats, paired = summary.ablation_per_class, summary.ablation_paired
+    if stats is None or paired is None or stats.empty:
+        return
+    conditions = [c for c in ABLATION_STEP_CONDITIONS if c in set(stats["condition"])]
+    steps = [(a, b) for a, b in ABLATION_STEPS if a in conditions and b in conditions]
+    order = _ablation_class_order(stats)
+    datasets_total = max(int(stats["dataset_count"].max()), 1)
+
+    rows, numeric, bold = [], [], set()
+    for position, (class_name, origins, count) in enumerate(order):
+        row = {"Class": class_name, "Datasets": _datasets_cell(origins, dataset_display)}
+        num = {"class": class_name, "origin_datasets": origins, "dataset_count": int(count)}
+        f1_values = []
+        for condition in conditions:
+            m, s = _stat_lookup(stats, condition, class_name, "f1")
+            row[f"F1 {condition}"] = _cell(m, s, 3)
+            num[f"{condition}_f1_mean"], num[f"{condition}_f1_sd"] = m, s
+            f1_values.append(m)
+        bold |= {(position, f"F1 {conditions[i]}") for i in _best_rows(f1_values)}
+        for metric, label in (("f1", "F1"), ("precision", "Prec.")):
+            for reference, condition in steps:
+                m, s, favoring, n = _difference_lookup(paired, reference, condition, class_name, metric)
+                row[f"{label} {reference}$-${condition}"] = _cell(m, s, 3)
+                key = f"{metric}_{reference}_minus_{condition}"
+                num[f"{key}_mean"], num[f"{key}_sd"] = m, s
+                num[f"{key}_seeds_favoring_{reference}"], num[f"{key}_n_common_seeds"] = favoring, n
+        rows.append(row)
+        numeric.append(num)
+    caption = ("Per-class test F1 (all datasets pooled) of the uniform average (A1), the static class mixture (A2) "
+               "and M, mean $\\pm$ SD over seeds, with the paired per-class differences of each step on the seeds "
+               "both conditions completed (A2$-$A1: the learned fixed expert blend per class; M$-$A2: the per-row "
+               "gate). Classes found in only one dataset are listed first. Best F1 per class in bold.")
+    _write_table(pd.DataFrame(rows), pd.DataFrame(numeric), out_dir, "Table_Ablation_Per_Class", caption, bold)
+
+    rows, numeric = [], []
+    for class_name, origins, count in order:
+        if int(count) >= datasets_total:
+            continue  # found in every dataset: no row can be a foreign false positive
+        row = {"Class": class_name, "Datasets": _datasets_cell(origins, dataset_display)}
+        num = {"class": class_name, "origin_datasets": origins, "dataset_count": int(count)}
+        for condition in conditions:
+            m, s = _stat_lookup(stats, condition, class_name, "foreign_false_positives")
+            rate, _ = _stat_lookup(stats, condition, class_name, "foreign_false_positive_rate")
+            row[condition] = _cell(m, s, 0)
+            num[f"{condition}_foreign_fp_mean"], num[f"{condition}_foreign_fp_sd"] = m, s
+            num[f"{condition}_foreign_fp_rate_mean"] = rate
+        rows.append(row)
+        numeric.append(num)
+    caption = ("Foreign false positives per class: test rows of datasets that do not contain the class, predicted "
+               "as that class (mean $\\pm$ SD over seeds). Classes found in every dataset are omitted.")
+    _write_table(pd.DataFrame(rows), pd.DataFrame(numeric), out_dir, "Table_Ablation_Foreign_FP", caption, set())
+
+
+def static_weights_figure(output_root: str, out_dir: str, dataset_display: dict[str, str]) -> None:
+    """A2's fixed expert weight per class (softmax over experts of R), averaged over seeds."""
+    from .aggregate import collect_runs
+
+    frames = []
+    for run in collect_runs(output_root, ["A2"]):
+        path = os.path.join(run.run_dir, "eval", "test", "Class_Conditional_Reliability.csv")
+        if os.path.isfile(path):
+            frames.append(pd.read_csv(path))
+    if not frames:
+        return
+    experts = list(dict.fromkeys(frames[0]["expert"]))
+    classes = list(dict.fromkeys(frames[0]["class"]))
+    stack = [f.pivot(index="expert", columns="class", values="reliability_only_expert_preference")
+              .loc[experts, classes].to_numpy() for f in frames]
+    mean = np.mean(stack, axis=0)
+    fig = heatmap_figure(
+        mean, [_short_dataset(e, dataset_display) for e in experts], classes,
+        f"Static class mixture (A2): expert weight per class (n = {len(frames)} seeds)",
+        xlabel="Class", ylabel="Expert", colorbar_label="expert weight", vmin=0.0, vmax=1.0,
+    )
+    save_figure(fig, out_dir, "Figure_Static_Weights_A2")
 
 
 def routing_figures(output_root: str, out_dir: str, display: dict[str, str], dataset_display: dict[str, str]) -> None:
@@ -296,6 +431,8 @@ def make_paper_tables(output_root: str | None = None, dataset_display: dict[str,
     ablation_table(summary, out_dir)
     per_dataset_table(summary, out_dir, dataset_display)
     per_class_table(summary, out_dir)
+    ablation_per_class_tables(summary, out_dir, dataset_display)
     routing_figures(root, out_dir, summary.display, dataset_display)
+    static_weights_figure(root, out_dir, dataset_display)
     confusion_figures(summary_dir, out_dir)
     return out_dir
