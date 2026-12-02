@@ -114,10 +114,11 @@ beyond the sample weights above, depth, leaf or pruning limits, Extra
 Trees, out-of-bag tuning, per-class thresholds, probability calibration.
 
 **Rows per tree.** The textbook forest gives every tree a bootstrap sample as
-large as the training set (46.9M rows). Fully grown trees on that many rows
-take hours each, so each tree draws a fixed number of rows instead
-(`max_samples` in scikit-learn), a standard and well-studied form of the
-forest. The forest as a whole still uses essentially every row: with 100
+large as the training set (46.9M rows). Because fully grown trees on that
+many rows could have been too slow, the size was left to a compute rule:
+a smaller fixed number of rows per tree (`max_samples` in scikit-learn) is a
+standard and well-studied form of the forest, used only if the full size
+does not fit. The forest as a whole still uses essentially every row: with 100
 trees of k rows each, a training row is never drawn with probability about
 exp(-100 k / 46.9M). The value is set once by a compute rule written before
 any accuracy was seen (`random_forest.pilot` in the config;
@@ -127,8 +128,11 @@ a candidate fits when one seed run (growing 100 trees and predicting the
 validation and test rows) is projected to take at most 6 hours and peak
 memory stays within 80% of RAM. The largest fitting candidate is written
 into `rows_per_tree` and used for every seed. The pilot reads no labels of
-validation or test rows and keeps no tree. TODO (author): the pilot's
-result (`runs/B4/pilot.json`) and the chosen value.
+validation or test rows and keeps no tree. On a Colab High-RAM CPU runtime
+(8 cores, 51 GiB) every candidate fitted: all rows was projected at 2.6 h
+per seed (2.3 h growing 100 trees, 0.3 h predicting) with 31 GiB peak
+memory, so `rows_per_tree` is `all`: every tree draws a bootstrap sample of
+the full training-set size (46,854,515 rows), the textbook forest.
 
 **Tuning.** The only choice made on validation data is `max_features`, the
 number of features tried at each split: 6 (int(sqrt(47)), scikit-learn's

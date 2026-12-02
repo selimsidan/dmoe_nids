@@ -20,8 +20,10 @@ overrides:
     # Bootstrap rows per tree: a row count, or "all" (the textbook size, every
     # tree draws as many rows as the training set has). Set once from the
     # timing pilot (scripts/forest_pilot.py) by the rule in `pilot` below,
-    # before any accuracy is seen; null until then (B4 refuses to train).
-    rows_per_tree: null
+    # before any accuracy was seen. The pilot (Colab High-RAM CPU runtime,
+    # 8 cores, 51 GiB) projected 2.6 h per seed and 31 GiB peak memory for
+    # "all", within the rule, so every tree uses the textbook bootstrap size.
+    rows_per_tree: all
     tuning:
       seed: 0
       trees: 30

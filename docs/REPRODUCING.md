@@ -44,9 +44,12 @@ and says so; run it later with `CONDITIONS = ['B4']`.
 1. **Once: the timing pilot** (`python scripts/forest_pilot.py`, on the
    machine type that will train B4). It fixes the bootstrap rows per tree by
    the compute rule in METHOD.md and writes `runs/B4/pilot.json`. The paper's
-   value is already in `configs/baselines/B4_pooled_random_forest.yaml`
-   (`rows_per_tree`), so reproducing the paper does not need the pilot; with
-   `rows_per_tree: null`, B4 refuses to train and names the pilot.
+   value (`rows_per_tree: all`) is already in
+   `configs/baselines/B4_pooled_random_forest.yaml`, so reproducing the paper
+   does not need the pilot; with `rows_per_tree: null`, B4 refuses to train
+   and names the pilot. With all rows, one seed takes about 2.6 h on an
+   8-core, 51 GiB runtime, plus about 2.5 GiB of forest on disk (twice:
+   checkpoint and bundle).
 2. **The first B4 unit tunes** `max_features` (two 30-tree forests of seed 0,
    validation macro-F1, `runs/B4/tuning/`), then trains its seed. Later units
    reuse the choice.

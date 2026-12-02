@@ -139,6 +139,7 @@ def test_b4_config_follows_the_contract():
     settings = rf.forest_settings(config)
     assert config["architecture"] == "pooled_random_forest"
     assert settings["trees"] == 100 and settings["tuning"]["trees"] == 30 and settings["tuning"]["seed"] == 0
+    assert settings["rows_per_tree"] == "all"  # fixed by the timing pilot (docs/METHOD.md)
     assert settings["tuning"]["grid"] == {"max_features": ["sqrt", 16]}
     assert rf.resolved_max_features("sqrt", 47) == 6
     assert rf.FIXED_TREE_PARAMS["max_depth"] is None and rf.FIXED_TREE_PARAMS["min_samples_leaf"] == 1
@@ -230,6 +231,23 @@ def test_b4_bundle_is_dataset_blind(trained):
     assert len(out) == 40 and "top_expert" not in out
     probs = out[[c for c in out if c.startswith("prob__")]].to_numpy()
     np.testing.assert_allclose(probs.sum(axis=1), 1.0, rtol=1e-5)
+
+
+def test_tuning_folder_of_an_earlier_condition_is_refused(trained, tmp_path, monkeypatch):
+    """A runs/B4/tuning/ left by a retired condition with the same ID is never reused silently."""
+    import shutil
+
+    from conftest import set_roots, train_unit
+
+    roots = set_roots(monkeypatch, str(tmp_path))
+    roots["data"] = trained["data"]
+    stale = os.path.join(roots["output"], "runs", "B4", "tuning")
+    os.makedirs(stale)
+    with open(os.path.join(stale, "chosen.json"), "w") as handle:
+        json.dump({"chosen": {"max_leaves": 255}, "tuning_config_signature": "old"}, handle)
+    with pytest.raises(ValueError, match="earlier condition that used the ID B4"):
+        train_unit("B4", 0, roots)
+    assert json.load(open(os.path.join(stale, "chosen.json")))["chosen"] == {"max_leaves": 255}  # untouched
 
 
 def test_pilot_recommends_the_largest_fitting_candidate(trained, tmp_path, monkeypatch):

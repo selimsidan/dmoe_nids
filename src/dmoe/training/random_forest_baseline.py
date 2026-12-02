@@ -423,8 +423,13 @@ def run_tuning(config: dict, context, rows: TrainingRows) -> dict:
     if chosen and chosen.get("tuning_signature") == signature:
         return chosen
     marker = os.path.join(directory, "tuning_signature.json")
-    if os.path.isfile(marker) and _read_json(marker).get("signature") != signature:
-        raise ValueError(f"{directory} holds tuning for different B4 settings or data; move it away to retune")
+    if (os.path.isfile(marker) and _read_json(marker).get("signature") != signature) or (
+            chosen and "max_features" not in chosen):
+        raise ValueError(
+            f"{directory} holds tuning for different B4 settings or data, or of an earlier condition that used the "
+            "ID B4 (for example a retired gradient-boosting baseline). It is never reused: move that folder (and "
+            "any runs/B4/seed<k> of the earlier condition) out of runs/ to keep it, then rerun."
+        )
     _write_json({"signature": signature}, marker)
     tuning = settings["tuning"]
     seed, trees = int(tuning["seed"]), int(tuning["trees"])
