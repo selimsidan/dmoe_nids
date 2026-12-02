@@ -62,6 +62,7 @@ def _restart(checkpoint_dir: str) -> None:
         clear_progress(checkpoint_dir, stage)
     for stage in STAGE_DIRS:
         shutil.rmtree(stage_dir(checkpoint_dir, stage), ignore_errors=True)
+    shutil.rmtree(os.path.join(checkpoint_dir, "forest_trees"), ignore_errors=True)  # B4's per-tree checkpoints
     for filename in (CONTRACT_FILE, STAGE_C_SUMMARY_FILE, TRAINING_HISTORY_FILE):
         path = os.path.join(checkpoint_dir, filename)
         if os.path.isfile(path):
@@ -73,6 +74,11 @@ def train_unit(config: dict, context) -> torch.nn.Module:
     checkpoint_dir = config["training"]["checkpoint_dir"]
     stages = list(config["training"]["stages"])
     device = torch.device(config["training"]["device"])
+
+    if config["architecture"] == "pooled_random_forest":
+        from .random_forest_baseline import train_forest_unit
+
+        return train_forest_unit(config, context)
 
     if config["architecture"] == "matched_dense":
         if "A" in stages and not stage_complete(checkpoint_dir, "A"):

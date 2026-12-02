@@ -23,7 +23,10 @@ networks unlike the four source datasets.
 
 Each trained run exports a bundle (`model.safetensors`, `config.json`,
 `preprocessing.json`, `labels.json`, `metadata.json`); `load_bundle` verifies
-the SHA-256 of every file and loads weights with safetensors only.
+the SHA-256 of every file and loads weights with safetensors only. The random
+forest baseline (B4) ships `forest.npz` instead of `model.safetensors`: its
+trees as plain arrays, loaded without pickle. A B4 bundle is much larger
+than the neural ones (its trees are fully grown).
 `metadata.json` records condition, seed, split, selected epochs, validation
 and test macro-F1, parameters, code commit and library versions.
 
@@ -46,7 +49,8 @@ TODO: generated from `summary/` after the final runs.
 
 ## Selection
 
-Stage C keeps the epoch with the best validation macro-F1. The recommended
+Stage C keeps the epoch with the best validation macro-F1 (B4 instead
+chooses its features per split once on validation data). The recommended
 bundle of a condition is its seed with the best validation macro-F1 (ties to
 the lower seed). Test data never influences any choice.
 

@@ -15,7 +15,7 @@ def test_units_are_seed_major_with_m_first(tmp_path):
     campaign = load_campaign()
     units = plan_units(campaign, seeds=[3, 4], output_root=str(tmp_path))
     assert [(u.seed, u.condition) for u in units] == [
-        (seed, condition) for seed in (3, 4) for condition in ("M", "B1", "B2", "B3", "A1", "A2", "A3")
+        (seed, condition) for seed in (3, 4) for condition in ("M", "B1", "B2", "B3", "B4", "A1", "A2", "A3")
     ]
     b3 = next(u for u in units if u.condition == "B3" and u.seed == 3)
     assert b3.waits_for == ["M seed 3 Stage A", "M seed 3 Stage B"] and not b3.missing
@@ -33,11 +33,16 @@ def test_missing_parent_is_named(tmp_path):
     assert missing_dependencies(campaign, "A2", 3, str(tmp_path)) == ["M seed 3 Stage A", "M seed 3 Stage B"]
 
 
-def test_stage_reuse_per_condition():
+def test_stage_reuse_per_condition(tmp_path):
     campaign = load_campaign()
-    expected = {"M": ["A", "B", "C"], "B1": ["B", "C"], "B2": ["B", "C"], "B3": ["C"],
+    expected = {"M": ["A", "B", "C"], "B1": ["B", "C"], "B2": ["B", "C"], "B3": ["C"], "B4": ["forest"],
                 "A1": ["C"], "A2": ["C"], "A3": ["B", "C"]}
-    assert {c: stages_for(campaign.entry(c)) for c in expected} == expected
+    from dmoe.training.config import load_config
+
+    architecture = {c: load_config(campaign.entry(c).config_path)["architecture"] for c in expected}
+    assert {c: stages_for(campaign.entry(c), architecture[c]) for c in expected} == expected
+    b4 = next(u for u in plan_units(campaign, ["B4"], [3], output_root=str(tmp_path)))
+    assert b4.stages == ["forest"] and b4.status == "pending" and not b4.waits_for and not b4.missing
 
 
 def test_a2_reuses_m_stage_a_and_b_of_the_same_seed(tmp_path):
@@ -122,7 +127,7 @@ def test_manifest_records_split_and_environment(trained):
 
 def test_all_runs_share_one_split(trained):
     signatures = set()
-    for condition in ("M", "B1", "B2", "B3", "A1", "A2", "A3"):
+    for condition in ("M", "B1", "B2", "B3", "B4", "A1", "A2", "A3"):
         manifest = json.load(open(os.path.join(trained["output"], "runs", condition, "seed0", "manifest.json")))
         signatures.add(json.dumps(manifest["split"]["signatures"], sort_keys=True))
     seed1 = json.load(open(os.path.join(trained["output"], "runs", "M", "seed1", "manifest.json")))
@@ -144,6 +149,8 @@ def test_checkpoint_folder_layout(trained):
     assert "stage_C/stage_c_full.pt" in b3 and not any(n.startswith(("stage_A/", "stage_B/")) for n in b3)
     b2 = listing("B2")
     assert {"stage_B/baseline_stage_b.pt", "stage_C/baseline_full.pt"} <= b2
+    b4 = listing("B4")  # the assembled forest replaces the per-tree checkpoints
+    assert "stage_C/forest.npz" in b4 and not any(n.startswith(("stage_A/", "stage_B/", "forest_trees/")) for n in b4)
 
 
 def test_reused_condition_id_with_old_checkpoints_is_refused(trained, tmp_path, monkeypatch):

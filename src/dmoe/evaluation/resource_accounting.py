@@ -3,6 +3,12 @@
 Forward MACs count Linear-layer weight multiplications per sample.  The report
 uses the explicit convention ``FLOPs = 2 * MACs`` (one multiply plus one add)
 and excludes nonlinearities, dropout, indexing, and softmax from both values.
+
+B4 (random forest) has no weight matrices. Its parameter columns hold the
+numbers its trees store (2 per split node, one per class per leaf; see
+``dmoe.models.forest``), named in ``parameter_convention``; its MAC and FLOP
+columns are empty, and ``forest_*`` columns give trees, leaves, split nodes
+and depth.
 """
 from __future__ import annotations
 
@@ -97,6 +103,9 @@ def resource_profile(
     training_summary: dict | None = None,
 ) -> dict:
     """Return one report-ready row with architecture-specific active costs."""
+    if config.get("architecture") == "pooled_random_forest":
+        return forest_profile(model, config, trial_id=trial_id, split_signature=split_signature,
+                              training_summary=training_summary)
     encoder_params = gate_params = classifier_params = 0
     encoder_macs = gate_macs = classifier_macs = 0
     active_params: list[int]
@@ -179,6 +188,43 @@ def resource_profile(
         **_training_columns(training_summary),
     }
     return row
+
+
+def forest_profile(model, config: dict, *, trial_id, split_signature, training_summary) -> dict:
+    """B4: the forest's stored numbers in the parameter columns, tree counts instead of MACs."""
+    size = model.size_summary()
+    info = getattr(model, "forest_info", {}) or {}
+    stored = int(size["stored_numbers"])
+    return {
+        "Trial_ID": trial_id,
+        "condition": config.get("condition", {}).get("condition"),
+        "architecture": config.get("architecture"),
+        "routing_mode": None,
+        "selection_mode": "max_features chosen once on validation (tuning)",
+        "seed": config.get("seed", 0),
+        "split_signature": split_signature,
+        "stage_a_checkpoint_sha256": None,
+        "total_parameters": stored,
+        "trainable_parameters": stored,
+        "encoder_parameters": 0,
+        "gate_router_parameters": 0,
+        "classifier_expert_parameters": stored,
+        "parameter_convention": size["parameter_convention"],
+        "stored_linear_macs": None,
+        "flop_convention": "not applicable (tree model)",
+        "forest_trees": size["trees"],
+        "forest_leaves": size["leaves"],
+        "forest_split_nodes": size["split_nodes"],
+        "forest_max_depth_mean": size["max_depth_mean"],
+        "forest_max_depth_max": size["max_depth_max"],
+        "forest_array_bytes": size["array_bytes"],
+        "forest_max_features": info.get("max_features"),
+        "forest_max_features_resolved": info.get("max_features_resolved"),
+        "forest_rows_per_tree": info.get("rows_per_tree"),
+        "forest_sampled_rows": info.get("sampled_rows"),
+        "forest_resumed_with_trees": json.dumps(info.get("resumed_with_trees", [])),
+        **_training_columns(training_summary),
+    }
 
 
 def write_resource_accounting(output_dir: str, rows: list[dict]) -> str:

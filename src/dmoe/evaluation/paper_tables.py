@@ -7,7 +7,9 @@ column is bolded; weighted-F1 is never bolded.
 
 Files (each table as ``.tex`` and ``.csv``, each figure as ``.pdf`` and ``.png``):
 
-* ``Table_Main``: M against the baselines B1 to B3, overall and per-dataset macro-F1, parameters.
+* ``Table_Main``: M against the baselines B1 to B4, overall and per-dataset macro-F1, parameters.
+  B4 (random forest) has no weights: its Params cell counts the numbers its
+  trees store and is marked with an asterisk explained in the caption.
 * ``Table_Ablations``: M against A1 to A3 with the paired difference from M.
 * ``Table_Per_Dataset``: every condition and dataset: macro-F1, balanced accuracy, MCC, weighted-F1.
 * ``Table_Per_Class``: per-class F1 of M and the baselines.
@@ -36,9 +38,11 @@ import pandas as pd
 from .. import paths
 from .figures import heatmap_figure, save_figure
 
-MAIN_CONDITIONS = ["M", "B1", "B2", "B3"]
+MAIN_CONDITIONS = ["M", "B1", "B2", "B3", "B4"]
 ABLATION_CONDITIONS = ["M", "A1", "A2", "A3"]
-ALL_CONDITIONS = ["M", "B1", "B2", "B3", "A1", "A2", "A3"]
+ALL_CONDITIONS = ["M", "B1", "B2", "B3", "B4", "A1", "A2", "A3"]
+STORED_NUMBERS_NOTE = ("*The random forest has no weights; its size counts the numbers its trees store "
+                       "(2 per split node, one per class per leaf).")
 
 
 def _read(summary_dir: str, name: str) -> pd.DataFrame:
@@ -141,9 +145,18 @@ class Summary:
         row = self.overall[self.overall["condition"] == condition]
         return int(row["total_parameters"].iloc[0]) if not row.empty and pd.notna(row["total_parameters"].iloc[0]) else None
 
+    def counts_stored_numbers(self, condition: str) -> bool:
+        row = self.overall[self.overall["condition"] == condition]
+        if row.empty or "parameter_convention" not in row:
+            return False
+        value = row["parameter_convention"].iloc[0]
+        return isinstance(value, str) and value.startswith("forest_stored_numbers")
+
     def params_cell(self, condition: str) -> str:
         params = self.params(condition)
-        return f"{params:,}" if params else "--"
+        if not params:
+            return "--"
+        return f"{params:,}*" if self.counts_stored_numbers(condition) else f"{params:,}"
 
     def datasets(self) -> list[str]:
         return list(dict.fromkeys(self.per_dataset["origin"]))
@@ -182,6 +195,8 @@ def main_table(summary: Summary, out_dir: str, conditions: list[str], stem: str,
         numeric.append(num)
     bold = {(i, column) for column, values in means.items() for i in _best_rows(values)}
     caption = f"{caption} Test macro-F1, mean $\\pm$ SD over seeds ({_n_note(ns)}); best per column in bold."
+    if any(summary.counts_stored_numbers(c) for c in conditions):
+        caption = f"{caption} {STORED_NUMBERS_NOTE}"
     _write_table(pd.DataFrame(rows, columns=columns), pd.DataFrame(numeric), out_dir, stem, caption, bold)
 
 

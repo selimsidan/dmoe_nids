@@ -36,6 +36,10 @@ FAST_OVERRIDES = [
     "evaluation.roc_auc_bins=64",
     "data.chunk_rows=300",
     "data.expected_classes=null",
+    # B4: a small forest on the full bootstrap size (rows_per_tree is set by the pilot for real data).
+    "random_forest.rows_per_tree=all",
+    "random_forest.trees=6",
+    "random_forest.tuning.trees=3",
 ]
 
 

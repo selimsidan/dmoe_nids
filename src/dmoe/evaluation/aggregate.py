@@ -452,7 +452,9 @@ def aggregate(
     tables["Recommended_Seeds"] = recommended_seeds(runs)
     tables.update(ablation_per_class(runs, per_class))
     params = {r.condition: r.manifest.get("total_parameters") for r in runs}
+    conventions = {r.condition: r.manifest.get("parameter_convention") for r in runs}
     tables["Summary_Overall"].insert(1, "total_parameters", tables["Summary_Overall"]["condition"].map(params))
+    tables["Summary_Overall"].insert(2, "parameter_convention", tables["Summary_Overall"]["condition"].map(conventions))
     for name, frame in tables.items():
         _atomic_csv(frame, os.path.join(out, f"{name}.csv"))
     display = {r.condition: r.manifest.get("display_name") or r.condition for r in runs}

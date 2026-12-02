@@ -29,6 +29,16 @@ eval/selection/        validation reports written during Stage C selection
 eval/val/, eval/test/  tables and figures below, plus Val_/Test_Predictions.npz
 ```
 
+B4 (random forest) has no stages A to C: its `checkpoints/` holds
+`stage_C/forest.npz` (the trees; see `dmoe.models.forest`) and
+`stage_c_training_summary.json` (the forest's size, `max_features`, rows per
+tree, tuning record), its `bundle/` holds `forest.npz` instead of
+`model.safetensors`, its manifest adds `parameter_convention` and
+`model_size`, and it has no routing files and no `Training_History.csv` rows.
+Its one-time files are in `runs/B4/`: `pilot.json` (timing pilot) and
+`tuning/` (`chosen.json`, `Tuning_Log.csv`, `Tuning_Curve.csv`: validation
+macro-F1 after each tree of each candidate, and the candidates' trees).
+
 ### `eval/<split>/Overall_Metrics.csv`
 One row for `ALL` and one per origin dataset.
 `condition, seed, split, origin, macro_f1, macro_precision, macro_recall,
@@ -110,6 +120,12 @@ inference cost (`test_inference_wall_seconds`, `test_inference_rows_per_second`,
 `test_inference_microseconds_per_row`, `test_inference_device`,
 `test_peak_memory_bytes`).
 For A2, `gate_router_parameters` and `trainable_parameters` are both 88 (R only).
+For B4, the parameter columns hold the numbers its trees store (2 per split
+node, 22 per leaf; `parameter_convention`), the MAC and FLOP columns are
+empty, and `forest_trees`, `forest_leaves`, `forest_split_nodes`,
+`forest_max_depth_mean`, `forest_max_depth_max`, `forest_array_bytes`,
+`forest_max_features(_resolved)`, `forest_rows_per_tree`, `forest_sampled_rows`
+and `forest_resumed_with_trees` describe the forest.
 
 ### `eval/Bias_Tuning.json` (supplementary)
 Per-class offsets fitted on validation for macro-F1 and applied to test
@@ -140,8 +156,8 @@ ignore manifest fields they do not use, so manifests written by earlier
 versions of the code remain readable.
 
 * `Summary_Overall.csv`, `Summary_Per_Dataset.csv` (`origin`),
-  `Summary_Per_Class.csv` (`class`): `condition, [total_parameters | origin
-  | class], metric, mean, sd, min, max, n, seeds, ci95_low, ci95_high` (SD
+  `Summary_Per_Class.csv` (`class`): `condition, [total_parameters,
+  parameter_convention | origin | class], metric, mean, sd, min, max, n, seeds, ci95_low, ci95_high` (SD
   with ddof 1; t-based 95% interval of the mean).
 * `Paired_vs_M.csv`: `reference, condition, origin, metric, difference_mean,
   difference_sd, difference_min, difference_max, difference_ci95_low,
@@ -182,7 +198,8 @@ versions of the code remain readable.
 
 ## Paper exhibits: `paper/`
 
-`Table_Main` (M against B1, B2 and B3), `Table_Ablations` (M against A1, A2, A3,
+`Table_Main` (M against B1, B2, B3 and B4; B4's Params cell is marked `*`:
+numbers stored by the trees), `Table_Ablations` (M against A1, A2, A3,
 with the paired difference from M), `Table_Per_Dataset`, `Table_Per_Class`,
 `Table_Ablation_Per_Class` (per-class F1 of A1, A2 and M and the paired
 per-class F1 and precision differences A2 minus A1 and M minus A2; classes
@@ -190,7 +207,7 @@ found in one dataset first), `Table_Ablation_Foreign_FP` (per-class foreign
 false positives of A1, A2 and M) (`.tex` and `.csv` with unrounded numbers),
 `Figure_Routing_<condition>`, `Figure_Confusion_<condition>` and
 `Figure_Static_Weights_A2` (A2's softmax(R) per class, mean over seeds)
-(`.pdf`, `.png`). Only the conditions M, B1, B2, B3, A1, A2 and A3 are read.
+(`.pdf`, `.png`). Only the conditions M, B1, B2, B3, B4, A1, A2 and A3 are read.
 
 ## Data cache: `cache/` (not committed)
 

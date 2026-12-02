@@ -75,15 +75,87 @@ B1, B2 and B3 start from M's Stage-A encoder of the same seed.
   dataset of origin (dataset-ID cross-entropy, no task-loss gradient, no load
   balancing). At prediction every row goes to exactly one expert, the router's
   argmax.
+* **B4 pooled Random Forest (no neural network; not capacity matched).**
+  One dataset-blind random forest on all pooled training rows: 100 fully
+  grown decision trees, each on its own bootstrap sample. It uses nothing
+  from M. Its size is reported as the numbers its trees store (see below),
+  next to its results, as A3's larger parameter count is.
+
+### B4: the random forest
+
+**Procedure.** scikit-learn's `RandomForestClassifier` procedure, run tree by
+tree so that every finished tree is saved (`src/dmoe/training/random_forest_baseline.py`).
+For tree t of seed s: draw `rows_per_tree` rows with replacement from all
+training rows (random numbers fixed by (s, t)); give each training row the
+weight (number of times drawn) x (its class weight); grow a
+`DecisionTreeClassifier` on all training rows with these weights (rows not
+drawn have weight 0). The forest predicts the mean of the trees' leaf class
+distributions; the predicted class is the highest. A run interrupted by a
+disconnect resumes from its saved trees and gives the identical forest; the
+number of parallel workers never changes a result.
+
+**Fairness contract.** B4 gets what M gets and nothing more. Anything not
+listed is not used.
+
+| Aspect | M | B4 |
+|---|---|---|
+| Training rows | all pooled training rows, natural class distribution | the same rows; each tree draws a bootstrap sample from all of them |
+| Inputs | the 47 prepared features (median imputed, standardized), no dataset ID | the same prepared feature arrays, no dataset ID |
+| Class weighting | square-root inverse frequency, normalized to mean 1, on the pooled training rows | the same weights from the same function, as per-row sample weights |
+| Resampling | none | none beyond the bootstrap itself (no balanced or stratified sampling) |
+| Model | 22,420 weights | 100 trees, Gini impurity, no depth or leaf limit, at least 1 row per leaf |
+| Choices on validation | two settings fixed in development | `max_features` (6 = int(sqrt(47)), or 16), once, on seed 0 |
+| Prediction | argmax of class probabilities | argmax of the mean tree distribution |
+| Hardware | one GPU | CPU, High-RAM runtime |
+
+Not allowed for B4 (rejected by the code): dataset ID or anything derived
+from it, feature engineering, `class_weight="balanced"` or any weighting
+beyond the sample weights above, depth, leaf or pruning limits, Extra
+Trees, out-of-bag tuning, per-class thresholds, probability calibration.
+
+**Rows per tree.** The textbook forest gives every tree a bootstrap sample as
+large as the training set (46.9M rows). Fully grown trees on that many rows
+take hours each, so each tree draws a fixed number of rows instead
+(`max_samples` in scikit-learn), a standard and well-studied form of the
+forest. The forest as a whole still uses essentially every row: with 100
+trees of k rows each, a training row is never drawn with probability about
+exp(-100 k / 46.9M). The value is set once by a compute rule written before
+any accuracy was seen (`random_forest.pilot` in the config;
+`scripts/forest_pilot.py`): on the machine that trains B4, each candidate
+(2M, 5M, 10M, 20M rows, then all rows) grows one batch of trees in parallel;
+a candidate fits when one seed run (growing 100 trees and predicting the
+validation and test rows) is projected to take at most 6 hours and peak
+memory stays within 80% of RAM. The largest fitting candidate is written
+into `rows_per_tree` and used for every seed. The pilot reads no labels of
+validation or test rows and keeps no tree. TODO (author): the pilot's
+result (`runs/B4/pilot.json`) and the chosen value.
+
+**Tuning.** The only choice made on validation data is `max_features`, the
+number of features tried at each split: 6 (int(sqrt(47)), scikit-learn's
+classification default) or 16 (about a third of the features). Each value
+grows a 30-tree forest with seed 0; the one with the higher validation
+macro-F1 is used unchanged for every seed (ties to the default), with 100
+trees. `runs/B4/tuning/` holds the trees, the validation macro-F1 after each
+added tree (`Tuning_Curve.csv`) and the choice (`chosen.json`). The seed-0
+run reuses the 30 tuning trees of the chosen value (they are its first 30
+trees: same random numbers) and grows the other 70.
+
+**Size.** A forest has no weights. Its size is the count of numbers its
+trees store to make a prediction: 2 per split node (feature and threshold)
+and 22 per leaf (the class distribution). This is the number in the
+parameter column of every table, marked as such; `Resource_Accounting.csv`
+also gives trees, leaves, split nodes and depth.
 
 ### How each condition targets macro-F1
 
 No condition optimizes macro-F1 directly (it is not differentiable). Every
-condition minimizes a class-weighted cross-entropy with the same square-root
-inverse-frequency weights, and macro-F1 enters only through those weights and
-through selection on validation macro-F1 (the Stage-C epoch, for every
-condition that trains a Stage C). No condition uses
-per-class thresholds or post-hoc calibration in the main results.
+neural condition minimizes a class-weighted cross-entropy with the same
+square-root inverse-frequency weights; B4's trees minimize class-weighted
+Gini impurity with the same weights. Macro-F1 enters only through those
+weights and through selection on validation macro-F1 (the Stage-C epoch, for
+every condition that trains a Stage C; `max_features`, once, for B4). No
+condition uses per-class thresholds or post-hoc calibration in the main
+results.
 
 Supplementary analysis, applied identically to every condition and seed
 (`scripts/bias_tuning.py`): one additive offset per class on the log class

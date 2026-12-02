@@ -19,9 +19,15 @@ M additionally ships ``stage_a_encoder.safetensors`` and
 retrained from its checkpoints. (Only a unit that trains its own Stage A ships
 stage weights.)
 
+B4 (random forest) ships ``forest.npz`` instead of ``model.safetensors``: the
+trees as plain arrays (``dmoe.models.forest``), loaded with
+``allow_pickle=False``, so no bundle can run code when loaded. Everything
+else is the same.
+
 ``load_bundle`` verifies the file hashes and asserts that ``model.forward``
 takes exactly one argument (the features), so no dataset identity can reach
-the model at prediction time.
+the model at prediction time. For B4 it also checks that the forest's features
+are exactly the bundle's feature columns.
 """
 from __future__ import annotations
 
@@ -39,7 +45,8 @@ from safetensors.torch import load_file, save_file
 from ..data.out_of_core import standardized_batch
 from ..models.encoder import build_encoder, resolve_encoder_config
 from ..training.checkpoint import STAGE_A_FILE, STAGE_B_FILE, resolve_stage_a_path, resolve_stage_b_path
-from ..training.config import ARCHITECTURES
+from ..models.forest import RandomForestModel
+from ..training.config import ARCHITECTURES, TREE_ARCHITECTURES
 from ..training.model_utils import PRIVATE_ENCODER_ARCHITECTURES, build_matched_dense_model, build_model
 
 MODEL_FILE = "model.safetensors"
@@ -49,6 +56,7 @@ LABELS_FILE = "labels.json"
 METADATA_FILE = "metadata.json"
 STAGE_A_BUNDLE_FILE = "stage_a_encoder.safetensors"
 STAGE_B_BUNDLE_FILE = "stage_b_expert_bank.safetensors"
+FOREST_BUNDLE_FILE = "forest.npz"
 FORMAT_VERSION = 1
 
 
@@ -142,7 +150,12 @@ def export_bundle(
         "benign_label": "Benign",
         "raw_label_map": {name: config["data"]["label_mapping"][name] for name in data.active_datasets},
     }
-    save_file(_state_for_safetensors(model.state_dict()), os.path.join(bundle_dir, MODEL_FILE))
+    if config["architecture"] in TREE_ARCHITECTURES:
+        model_config["model"] = {"random_forest": config.get("random_forest"),
+                                 "size": model.size_summary(), "forest": model.header}
+        model.save(os.path.join(bundle_dir, FOREST_BUNDLE_FILE))
+    else:
+        save_file(_state_for_safetensors(model.state_dict()), os.path.join(bundle_dir, MODEL_FILE))
     _write_json(model_config, os.path.join(bundle_dir, CONFIG_FILE))
     _write_json(preprocessing, os.path.join(bundle_dir, PREPROCESSING_FILE))
     _write_json(labels, os.path.join(bundle_dir, LABELS_FILE))
@@ -260,6 +273,13 @@ def load_bundle(path: str, device: str | torch.device = "cpu", *, verify: bool =
     if config["architecture"] not in ARCHITECTURES:
         raise ValueError(f"bundle architecture {config['architecture']!r} is not supported; "
                          f"expected one of {sorted(ARCHITECTURES)}")
+    if config["architecture"] in TREE_ARCHITECTURES:
+        model = RandomForestModel.load(os.path.join(path, FOREST_BUNDLE_FILE))
+        if model.feature_columns != list(preprocessing["feature_columns"]) or model.class_names != config["class_names"]:
+            raise ValueError("the bundled forest's features or classes differ from the bundle's preprocessing and labels")
+        assert_dataset_blind_signature(model)
+        return Bundle(path=path, model=model, config=config, preprocessing=preprocessing, labels=labels,
+                      metadata=metadata, device=torch.device("cpu"))
     device = torch.device(device)
     model = build_model_for_bundle(config)
     assert_dataset_blind_signature(model)

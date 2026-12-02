@@ -1,0 +1,40 @@
+condition: B4
+display_name: Pooled Random Forest
+role: baseline
+description: >
+  One dataset-blind random forest (no neural network) trained on the pooled
+  training rows of all four datasets: 100 fully grown scikit-learn trees
+  (Gini, no depth or leaf limit), each on a bootstrap sample of the training
+  rows, with the same 47 prepared features and the same square-root
+  inverse-frequency class weights as M (as per-row sample weights). No
+  dataset identity, rebalancing, feature engineering, thresholds or
+  calibration. The features tried per split (max_features) are chosen once
+  on validation macro-F1 with 30-tree forests of seed 0. Uses nothing from M.
+  Not capacity matched: its size (numbers stored by the trees) is reported
+  next to its results. Runs on the CPU and needs a High-RAM runtime.
+expected_total_parameters: null
+overrides:
+  architecture: pooled_random_forest
+  random_forest:
+    trees: 100
+    # Bootstrap rows per tree: a row count, or "all" (the textbook size, every
+    # tree draws as many rows as the training set has). Set once from the
+    # timing pilot (scripts/forest_pilot.py) by the rule in `pilot` below,
+    # before any accuracy is seen; null until then (B4 refuses to train).
+    rows_per_tree: null
+    tuning:
+      seed: 0
+      trees: 30
+      grid:
+        # sqrt: int(sqrt(47)) = 6 features per split (the classification
+        # default); 16: about a third of the 47 features.
+        max_features: [sqrt, 16]
+    pilot:
+      # Tried from the smallest; the pilot stops at the first that does not fit.
+      candidates: [2000000, 5000000, 10000000, 20000000, all]
+      # A candidate fits when one seed run (growing 100 trees and predicting
+      # the validation and test rows) is projected to take at most this long
+      # on the pilot's machine, and the peak memory stays within ram_fraction
+      # of its RAM. The largest fitting candidate becomes rows_per_tree.
+      max_hours_per_seed: 6
+      ram_fraction: 0.8

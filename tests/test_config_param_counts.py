@@ -34,7 +34,7 @@ def test_b2_head_widths():
 
 def test_campaign_lists_all_conditions_in_dependency_order():
     campaign = load_campaign()
-    assert campaign.condition_ids == ["M", "B1", "B2", "B3", "A1", "A2", "A3"]
+    assert campaign.condition_ids == ["M", "B1", "B2", "B3", "B4", "A1", "A2", "A3"]
     assert campaign.seeds == [0, 1, 2, 3, 4]
     assert campaign.split_mode == "fixed" and campaign.split_seed == 0
 

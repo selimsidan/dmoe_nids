@@ -29,7 +29,7 @@ from ..training.checkpoint import (
     BASELINE_MODEL_FILE, BASELINE_STAGE_B_FILE, STAGE_C_FILE,
     resolve_stage_a_path, resolve_stage_b_path, stage_file,
 )
-from ..training.config import MOE_ARCHITECTURES, config_hash
+from ..training.config import MOE_ARCHITECTURES, TREE_ARCHITECTURES, config_hash
 from ..training.reproducibility import environment_info
 from ..training.training_history import TRAINING_HISTORY_FILE, read_training_history, plot_seed_training_history
 from .predictions import PREDICTION_FILES, predict_split
@@ -55,6 +55,7 @@ def _checkpoint_records(config: dict, output_root: str) -> dict:
         "stage_c": stage_file(checkpoint_dir, "C", STAGE_C_FILE),
         "baseline_stage_b": stage_file(checkpoint_dir, "B", BASELINE_STAGE_B_FILE),
         "baseline": stage_file(checkpoint_dir, "C", BASELINE_MODEL_FILE),
+        "forest": stage_file(checkpoint_dir, "C", "forest.npz"),
     }
     records = {}
     for key, path in candidates.items():
@@ -70,6 +71,15 @@ def _checkpoint_records(config: dict, output_root: str) -> dict:
 
 def _selected_epochs(config: dict) -> dict:
     summary_path = os.path.join(config["training"]["checkpoint_dir"], "stage_c_training_summary.json")
+    if config["architecture"] in TREE_ARCHITECTURES:
+        # B4 has no epochs; its one validation choice (max_features) is made once in tuning.
+        if not os.path.isfile(summary_path):
+            return {}
+        with open(summary_path) as handle:
+            forest = json.load(handle).get("forest", {})
+        return {"forest_trees": forest.get("trees"), "forest_max_features": forest.get("max_features"),
+                "forest_rows_per_tree": forest.get("rows_per_tree"),
+                "forest_tuning_val_macro_f1": (forest.get("tuning") or {}).get("val_macro_f1")}
     selected = {"stage_a": config["training"].get("epochs_a"), "stage_b": config["training"].get("epochs_b")}
     if os.path.isfile(summary_path):
         with open(summary_path) as handle:
@@ -201,6 +211,8 @@ def finalize_unit(model, context, config: dict, contract: dict, *, training_seco
         "expected_total_parameters": config.get("condition", {}).get("expected_total_parameters"),
         "total_parameters": int(row["total_parameters"]),
         "trainable_parameters_stage_c": int(row["trainable_parameters"]),
+        "parameter_convention": row.get("parameter_convention"),
+        "model_size": getattr(model, "forest_info", None) or None,
         "stages_trained": list(config["training"]["stages"]),
         "depends_on": dict(run["depends_on"]),
         "split": bundle_metadata["split"],

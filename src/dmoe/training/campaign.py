@@ -9,6 +9,11 @@ and ablations that reuse its Stage A or Stage B.
 A unit is complete when ``runs/<condition>/seed<k>/manifest.json`` says so and
 its recorded config hash matches the current config. Completed units are
 skipped; interrupted units resume from their last epoch checkpoint.
+
+A tree condition (B4, ``pooled_random_forest``) has one stage, ``forest``,
+and reuses nothing from M. Its first unit also runs its one-time tuning
+(``runs/<condition>/tuning/``); an interrupted unit resumes from its last
+saved tree.
 """
 from __future__ import annotations
 
@@ -19,7 +24,7 @@ from dataclasses import dataclass, field
 
 from .. import paths
 from .checkpoint import BASELINE_MODEL_FILE, STAGE_A_FILE, STAGE_B_FILE, STAGE_C_FILE, stage_file
-from .config import CAMPAIGN_CONFIG, CONFIG_ROOT, config_hash, load_config, load_yaml
+from .config import CAMPAIGN_CONFIG, CONFIG_ROOT, TREE_ARCHITECTURES, config_hash, load_config, load_yaml
 
 MANIFEST_FILE = "manifest.json"
 LOG_FILE = "log.txt"
@@ -108,8 +113,13 @@ def checkpoint_dir(condition: str, seed: int, output_root: str | None = None) ->
     return os.path.join(run_dir(condition, seed, output_root), "checkpoints")
 
 
-def stages_for(entry: ConditionEntry) -> list[str]:
+TREE_STAGES = ["forest"]
+
+
+def stages_for(entry: ConditionEntry, architecture: str | None = None) -> list[str]:
     """Stages a unit trains itself: every stage it does not reuse from another condition."""
+    if architecture in TREE_ARCHITECTURES:
+        return list(TREE_STAGES)
     stages = ["A", "B", "C"]
     if "stage_a" in entry.depends_on:
         stages.remove("A")
@@ -135,7 +145,7 @@ def resolve_unit_config(
     config["data"]["split_mode"] = campaign.split_mode
     training = config.setdefault("training", {})
     training["checkpoint_dir"] = checkpoint_dir(condition, seed, root)
-    training["stages"] = stages_for(entry)
+    training["stages"] = stages_for(entry, config["architecture"])
     training["save_epoch_history"] = True
     for key, parent in entry.depends_on.items():
         stage = "A" if key == "stage_a" else "B"
@@ -228,12 +238,13 @@ def plan_units(
         campaign.entry(condition)
     seed_list = [int(seed) for seed in (seeds if seeds is not None else campaign.seeds)]
     order = [entry.id for entry in campaign.conditions if entry.id in selected]
+    architectures = {c: load_config(campaign.entry(c).config_path, overrides)["architecture"] for c in order}
     units: list[Unit] = []
     scheduled: set[tuple[str, int]] = set()
     for seed in seed_list:
         for condition in order:
             entry = campaign.entry(condition)
-            stages = stages_for(entry)
+            stages = stages_for(entry, architectures[condition])
             if unit_complete(campaign, condition, seed, output_root, overrides):
                 units.append(Unit(condition, seed, "complete", stages, [], []))
                 continue
