@@ -12,7 +12,7 @@ from synthetic import FAST_OVERRIDES, make_data_root  # noqa: E402
 
 from dmoe import paths  # noqa: E402
 
-CONDITIONS = ("M", "B1", "B2", "B3", "B4", "A1", "A2", "A3")
+CONDITIONS = ("M", "B1", "B2", "B3", "B4", "B5", "A1", "A2", "A3")
 
 
 def set_roots(monkeypatch, base: str) -> dict[str, str]:

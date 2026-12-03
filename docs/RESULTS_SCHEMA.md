@@ -29,13 +29,14 @@ eval/selection/        validation reports written during Stage C selection
 eval/val/, eval/test/  tables and figures below, plus Val_/Test_Predictions.npz
 ```
 
-B4 (random forest) has no stages A to C: its `checkpoints/` holds
+B4 and B5 (random forests) have no stages A to C: the `checkpoints/` holds
 `stage_C/forest.npz` (the trees; see `dmoe.models.forest`) and
 `stage_c_training_summary.json` (the forest's size, `max_features`, rows per
 tree, tuning record), its `bundle/` holds `forest.npz` instead of
 `model.safetensors`, its manifest adds `parameter_convention` and
 `model_size`, and it has no routing files and no `Training_History.csv` rows.
-Its one-time files are in `runs/B4/`: `pilot.json` (timing pilot) and
+B5 records the same plus its `max_leaf_nodes` and `size_budget`. The one-time
+files are in `runs/B4/` and `runs/B5/`: `pilot.json` (timing pilot, B4 only) and
 `tuning/` (`chosen.json`, `Tuning_Log.csv`, `Tuning_Curve.csv`: validation
 macro-F1 after each tree of each candidate, and the candidates' trees).
 
@@ -125,7 +126,8 @@ node, 22 per leaf; `parameter_convention`), the MAC and FLOP columns are
 empty, and `forest_trees`, `forest_leaves`, `forest_split_nodes`,
 `forest_max_depth_mean`, `forest_max_depth_max`, `forest_array_bytes`,
 `forest_max_features(_resolved)`, `forest_rows_per_tree`, `forest_sampled_rows`
-and `forest_resumed_with_trees` describe the forest.
+and `forest_resumed_with_trees` describe the forest; B5 also fills
+`forest_max_leaf_nodes` and `forest_size_budget` (empty for B4).
 
 ### `eval/Bias_Tuning.json` (supplementary)
 Per-class offsets fitted on validation for macro-F1 and applied to test
@@ -198,7 +200,7 @@ versions of the code remain readable.
 
 ## Paper exhibits: `paper/`
 
-`Table_Main` (M against B1, B2, B3 and B4; B4's Params cell is marked `*`:
+`Table_Main` (M against B1 to B5; the Params cells of B4 and B5 are marked `*`:
 numbers stored by the trees), `Table_Ablations` (M against A1, A2, A3,
 with the paired difference from M), `Table_Per_Dataset`, `Table_Per_Class`,
 `Table_Ablation_Per_Class` (per-class F1 of A1, A2 and M and the paired
@@ -207,7 +209,7 @@ found in one dataset first), `Table_Ablation_Foreign_FP` (per-class foreign
 false positives of A1, A2 and M) (`.tex` and `.csv` with unrounded numbers),
 `Figure_Routing_<condition>`, `Figure_Confusion_<condition>` and
 `Figure_Static_Weights_A2` (A2's softmax(R) per class, mean over seeds)
-(`.pdf`, `.png`). Only the conditions M, B1, B2, B3, B4, A1, A2 and A3 are read.
+(`.pdf`, `.png`). Only the conditions M, B1, B2, B3, B4, B5, A1, A2 and A3 are read.
 
 ## Data cache: `cache/` (not committed)
 

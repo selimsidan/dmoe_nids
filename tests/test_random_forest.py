@@ -1,4 +1,4 @@
-"""B4 (pooled random forest): exported trees predict like scikit-learn, training is resumable and
+"""B4 (pooled random forest) and B5 (size-matched forest): exported trees predict like scikit-learn, training is resumable and
 deterministic, the fairness contract is enforced, and the campaign run has the documented outputs."""
 import copy
 import json
@@ -265,3 +265,97 @@ def test_pilot_recommends_the_largest_fitting_candidate(trained, tmp_path, monke
     config["random_forest"]["pilot"]["max_hours_per_seed"] = 0.0  # nothing fits: stop at the first candidate
     record = rf.run_pilot(config, context, str(tmp_path / "pilot0.json"))
     assert len(record["candidates"]) == 1 and record["recommended_rows_per_tree"] is None
+
+
+# ---------------------------------------------------------------- B5: the size-matched forest
+
+
+def _b5_config():
+    return load_config(load_campaign().entry("B5").config_path)
+
+
+def test_b5_budget_is_m_size_and_every_candidate_fits_it():
+    config = _b5_config()
+    settings = rf.forest_settings(config)
+    m = load_config(load_campaign().entry("M").config_path)
+    assert config["architecture"] == rf.SIZE_MATCHED_ARCHITECTURE and rf.settings_key(config) == "size_matched_forest"
+    assert settings["size_budget"] == m["condition"]["expected_total_parameters"] == 22420
+    assert settings["rows_per_tree"] == rf.forest_settings(_config())["rows_per_tree"]  # B4's value
+    assert settings["tuning"]["grid"]["max_features"] == rf.forest_settings(_config())["tuning"]["grid"]["max_features"]
+    candidates = rf.tuning_candidates(config, num_classes=22)
+    assert len(candidates) == 7 * 2
+    assert [c["trees"] for c in candidates[::2]] == [118, 58, 29, 14, 7, 3, 1]
+    for c in candidates:
+        used = c["trees"] * rf.numbers_per_tree(c["max_leaf_nodes"], 22)
+        assert used <= 22420 < used + rf.numbers_per_tree(c["max_leaf_nodes"], 22)  # the budget is filled
+    with pytest.raises(ValueError, match="exceeds the size budget"):
+        rf.trees_within_budget(22420, 935, 22)
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"trees": 100}, "unknown keys"),
+    ({"max_depth": 10}, "unknown keys"),
+    ({"tuning": {"seed": 0, "grid": {"max_features": ["sqrt"]}}}, "must set exactly"),
+    ({"tuning": {"seed": 0, "grid": {"max_features": ["sqrt"], "max_leaf_nodes": [1]}}}, "at least 2"),
+    ({"rows_per_tree": None}, "rows_per_tree"),
+])
+def test_b5_contract_violations_are_rejected(change, message):
+    config = copy.deepcopy(_b5_config())
+    config["size_matched_forest"].update(change)
+    with pytest.raises(ValueError, match=message):
+        rf.forest_settings(config)
+
+
+def test_b5_tree_is_b4_tree_with_a_leaf_limit_only():
+    rows = _rows()
+    arrays = rf.fit_tree(rows, seed=2, tree=1, sampled_rows=rows.rows, max_features="sqrt", max_leaf_nodes=12)
+    assert len(arrays["leaf_ptr"]) - 1 <= 12
+    assert {k: v for k, v in rf.tree_params(12).items() if k != "max_leaf_nodes"} == {
+        k: v for k, v in rf.FIXED_TREE_PARAMS.items() if k != "max_leaf_nodes"}
+    bootstrap, state = rf.tree_random_numbers(2, 1)
+    weight = np.bincount(bootstrap.integers(0, rows.rows, size=rows.rows), minlength=rows.rows) * rows.row_weight
+    reference = DecisionTreeClassifier(**rf.tree_params(12), max_features="sqrt", random_state=state)
+    reference.fit(rows.x, rows.y, sample_weight=weight)
+    forest = RandomForestModel.from_trees([arrays], _header(rows))
+    probe = np.random.default_rng(5).normal(size=(2000, 47)).astype(np.float32)
+    np.testing.assert_allclose(forest.predict_proba(probe), reference.predict_proba(probe), rtol=0, atol=1e-6)
+    assert forest.stored_numbers() == rf.numbers_per_tree(forest.num_leaves, CLASSES) <= rf.numbers_per_tree(12, CLASSES)
+
+
+def test_b5_run_fills_its_budget_and_reuses_the_tuning_forest(trained):
+    root = trained["output"]
+    run = os.path.join(root, "runs", "B5", "seed0")
+    manifest = json.load(open(os.path.join(run, "manifest.json")))
+    assert manifest["status"] == "complete" and manifest["architecture"] == rf.SIZE_MATCHED_ARCHITECTURE
+    assert manifest["stages_trained"] == ["forest"] and manifest["depends_on"] == {}
+    size = manifest["model_size"]
+    assert manifest["total_parameters"] == size["stored_numbers"] <= size["size_budget"] == 3000
+    tuning = os.path.join(root, "runs", "B5", "tuning")
+    chosen = json.load(open(os.path.join(tuning, "chosen.json")))
+    log = pd.read_csv(os.path.join(tuning, "Tuning_Log.csv"))
+    assert list(log["config_id"]) == ["max_leaf_nodes-4_max_features-sqrt", "max_leaf_nodes-4_max_features-16",
+                                      "max_leaf_nodes-16_max_features-sqrt", "max_leaf_nodes-16_max_features-16"]
+    assert (log["stored_numbers"] <= 3000).all()
+    assert chosen["val_macro_f1"] == pytest.approx(log["val_macro_f1"].max(), abs=1e-12)
+    assert size["trees"] == chosen["trees"] == chosen["tuning_trees"] and size["max_leaf_nodes"] == chosen["max_leaf_nodes"]
+    forest = RandomForestModel.load(os.path.join(run, "checkpoints", "stage_C", "forest.npz"))
+    assert forest.architecture == rf.SIZE_MATCHED_ARCHITECTURE and forest.header["size_budget"] == 3000
+    tuned = RandomForestModel.from_trees(
+        [load_tree(rf.tree_path(os.path.join(tuning, chosen["config_id"]), t)) for t in range(chosen["trees"])],
+        forest.header)
+    probe = np.random.default_rng(0).normal(size=(500, 47)).astype(np.float32)
+    np.testing.assert_array_equal(forest.predict_proba(probe), tuned.predict_proba(probe))
+    resources = pd.read_csv(os.path.join(run, "eval", "Resource_Accounting.csv")).iloc[0]
+    assert resources["forest_max_leaf_nodes"] == chosen["max_leaf_nodes"] and resources["forest_size_budget"] == 3000
+    bundle = load_bundle(os.path.join(run, "bundle"))
+    assert bundle.model.architecture == rf.SIZE_MATCHED_ARCHITECTURE
+    assert bundle.config["model"]["size_matched_forest"]["size_budget"] == 3000
+
+
+def test_b5_has_no_pilot(trained, tmp_path):
+    from dmoe.training.campaign import resolve_unit_config
+    from synthetic import FAST_OVERRIDES
+
+    config = resolve_unit_config(load_campaign(), "B5", 0, output_root=trained["output"], overrides=FAST_OVERRIDES)
+    with pytest.raises(ValueError, match="no timing pilot"):
+        rf.run_pilot(config, None, str(tmp_path / "pilot.json"))

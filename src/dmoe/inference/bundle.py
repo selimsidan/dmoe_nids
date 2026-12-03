@@ -19,14 +19,14 @@ M additionally ships ``stage_a_encoder.safetensors`` and
 retrained from its checkpoints. (Only a unit that trains its own Stage A ships
 stage weights.)
 
-B4 (random forest) ships ``forest.npz`` instead of ``model.safetensors``: the
+B4 and B5 (random forests) ship ``forest.npz`` instead of ``model.safetensors``: the
 trees as plain arrays (``dmoe.models.forest``), loaded with
 ``allow_pickle=False``, so no bundle can run code when loaded. Everything
 else is the same.
 
 ``load_bundle`` verifies the file hashes and asserts that ``model.forward``
 takes exactly one argument (the features), so no dataset identity can reach
-the model at prediction time. For B4 it also checks that the forest's features
+the model at prediction time. For B4 and B5 it also checks that the forest's features
 are exactly the bundle's feature columns.
 """
 from __future__ import annotations
@@ -47,6 +47,7 @@ from ..models.encoder import build_encoder, resolve_encoder_config
 from ..training.checkpoint import STAGE_A_FILE, STAGE_B_FILE, resolve_stage_a_path, resolve_stage_b_path
 from ..models.forest import RandomForestModel
 from ..training.config import ARCHITECTURES, TREE_ARCHITECTURES
+from ..training.random_forest_baseline import settings_key
 from ..training.model_utils import PRIVATE_ENCODER_ARCHITECTURES, build_matched_dense_model, build_model
 
 MODEL_FILE = "model.safetensors"
@@ -151,7 +152,7 @@ def export_bundle(
         "raw_label_map": {name: config["data"]["label_mapping"][name] for name in data.active_datasets},
     }
     if config["architecture"] in TREE_ARCHITECTURES:
-        model_config["model"] = {"random_forest": config.get("random_forest"),
+        model_config["model"] = {settings_key(config): config.get(settings_key(config)),
                                  "size": model.size_summary(), "forest": model.header}
         model.save(os.path.join(bundle_dir, FOREST_BUNDLE_FILE))
     else:

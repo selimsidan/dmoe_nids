@@ -1,0 +1,32 @@
+condition: B5
+display_name: Size-matched Random Forest
+role: baseline
+description: >
+  B4's dataset-blind random forest under M's size budget: its trees may store
+  at most 22,420 numbers in total (M's weight count; 2 per split node, one per
+  class per leaf, the count used for B4). Same pooled training rows, 47
+  prepared features, square-root inverse-frequency class weights (as per-row
+  sample weights), bootstrap size and fixed tree settings as B4, except that
+  each tree is grown best-first to at most max_leaf_nodes leaves. Every
+  candidate forest fills the budget (as many trees of that size as fit), and
+  validation macro-F1 of seed 0 chooses max_leaf_nodes (many small trees
+  against one large tree) and max_features jointly, once. No dataset
+  identity, rebalancing, feature engineering, thresholds or calibration. Uses
+  nothing from M. Runs on the CPU and needs a High-RAM runtime.
+expected_total_parameters: null
+overrides:
+  architecture: size_matched_random_forest
+  size_matched_forest:
+    # M's total parameter count (configs/method/M_dataset_expert_moe.yaml).
+    size_budget: 22420
+    # B4's value (fixed by B4's timing pilot); B5's trees are smaller, so it fits too.
+    rows_per_tree: all
+    tuning:
+      seed: 0
+      grid:
+        # Trees per forest follow from the budget, 22,420 // (2 (L - 1) + 22 L)
+        # with 22 classes: 118, 58, 29, 14, 7 and 3 trees, and for 934 leaves
+        # (the largest tree that fits) a single tree.
+        max_leaf_nodes: [8, 16, 32, 64, 128, 256, 934]
+        # As for B4: sqrt = int(sqrt(47)) = 6 features per split; 16 = about a third.
+        max_features: [sqrt, 16]

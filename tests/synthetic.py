@@ -40,6 +40,9 @@ FAST_OVERRIDES = [
     "random_forest.rows_per_tree=all",
     "random_forest.trees=6",
     "random_forest.tuning.trees=3",
+    # B5: a smaller budget and grid for the synthetic data (the real budget is M's 22,420).
+    "size_matched_forest.size_budget=3000",
+    "size_matched_forest.tuning.grid.max_leaf_nodes=[4,16]",
 ]
 
 

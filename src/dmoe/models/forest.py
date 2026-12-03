@@ -114,6 +114,7 @@ class RandomForestModel:
         self.header = dict(header)
         self.class_names = list(header["class_names"])
         self.feature_columns = list(header["feature_columns"])
+        self.architecture = str(header.get("architecture", "pooled_random_forest"))  # B5 records its own
         self.training_summary: dict = {}
         self.threads = int(os.environ.get("DMOE_FOREST_THREADS", os.cpu_count() or 1))
         a = self.arrays

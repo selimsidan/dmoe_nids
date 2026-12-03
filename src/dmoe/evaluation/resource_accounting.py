@@ -4,8 +4,8 @@ Forward MACs count Linear-layer weight multiplications per sample.  The report
 uses the explicit convention ``FLOPs = 2 * MACs`` (one multiply plus one add)
 and excludes nonlinearities, dropout, indexing, and softmax from both values.
 
-B4 (random forest) has no weight matrices. Its parameter columns hold the
-numbers its trees store (2 per split node, one per class per leaf; see
+B4 and B5 (random forests) have no weight matrices. Their parameter columns hold
+the numbers their trees store (2 per split node, one per class per leaf; see
 ``dmoe.models.forest``), named in ``parameter_convention``; its MAC and FLOP
 columns are empty, and ``forest_*`` columns give trees, leaves, split nodes
 and depth.
@@ -22,6 +22,7 @@ import torch
 from torch import nn
 
 from ..models.baselines import MatchedDenseClassifier
+from ..training.config import TREE_ARCHITECTURES
 from ..models.moe import MoEDatasetNIDS
 from ..models.private_encoder_experts import PrivateEncoderExpertBank
 
@@ -103,7 +104,7 @@ def resource_profile(
     training_summary: dict | None = None,
 ) -> dict:
     """Return one report-ready row with architecture-specific active costs."""
-    if config.get("architecture") == "pooled_random_forest":
+    if config.get("architecture") in TREE_ARCHITECTURES:
         return forest_profile(model, config, trial_id=trial_id, split_signature=split_signature,
                               training_summary=training_summary)
     encoder_params = gate_params = classifier_params = 0
@@ -191,7 +192,7 @@ def resource_profile(
 
 
 def forest_profile(model, config: dict, *, trial_id, split_signature, training_summary) -> dict:
-    """B4: the forest's stored numbers in the parameter columns, tree counts instead of MACs."""
+    """B4/B5: the forest's stored numbers in the parameter columns, tree counts instead of MACs."""
     size = model.size_summary()
     info = getattr(model, "forest_info", {}) or {}
     stored = int(size["stored_numbers"])
@@ -200,7 +201,9 @@ def forest_profile(model, config: dict, *, trial_id, split_signature, training_s
         "condition": config.get("condition", {}).get("condition"),
         "architecture": config.get("architecture"),
         "routing_mode": None,
-        "selection_mode": "max_features chosen once on validation (tuning)",
+        "selection_mode": ("max_leaf_nodes and max_features chosen once on validation (tuning)"
+                           if info.get("max_leaf_nodes") is not None
+                           else "max_features chosen once on validation (tuning)"),
         "seed": config.get("seed", 0),
         "split_signature": split_signature,
         "stage_a_checkpoint_sha256": None,
@@ -221,6 +224,8 @@ def forest_profile(model, config: dict, *, trial_id, split_signature, training_s
         "forest_max_features": info.get("max_features"),
         "forest_max_features_resolved": info.get("max_features_resolved"),
         "forest_rows_per_tree": info.get("rows_per_tree"),
+        "forest_max_leaf_nodes": info.get("max_leaf_nodes"),
+        "forest_size_budget": info.get("size_budget"),
         "forest_sampled_rows": info.get("sampled_rows"),
         "forest_resumed_with_trees": json.dumps(info.get("resumed_with_trees", [])),
         **_training_columns(training_summary),

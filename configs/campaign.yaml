@@ -1,4 +1,4 @@
-# The paper campaign: 8 conditions x the seeds below. Units run seed-major
+# The paper campaign: 9 conditions x the seeds below. Units run seed-major
 # and, within a seed, in the order listed, so M's Stage A/B exist before the
 # conditions that reuse them. Any seed list works on the command line
 # (--seeds 3 4); completed units are skipped.
@@ -29,6 +29,8 @@ conditions:
     depends_on: {stage_a: M, stage_b: M}
   - id: B4
     config: baselines/B4_pooled_random_forest.yaml      # CPU, High-RAM; reuses nothing from M
+  - id: B5
+    config: baselines/B5_size_matched_random_forest.yaml  # CPU, High-RAM; B4's forest within M's size
   - id: A1
     config: ablations/A1_uniform_expert_average.yaml   # nothing trained: Stage C is assembled
     depends_on: {stage_a: M, stage_b: M}

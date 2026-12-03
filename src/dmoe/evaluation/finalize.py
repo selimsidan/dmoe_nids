@@ -72,13 +72,14 @@ def _checkpoint_records(config: dict, output_root: str) -> dict:
 def _selected_epochs(config: dict) -> dict:
     summary_path = os.path.join(config["training"]["checkpoint_dir"], "stage_c_training_summary.json")
     if config["architecture"] in TREE_ARCHITECTURES:
-        # B4 has no epochs; its one validation choice (max_features) is made once in tuning.
+        # B4/B5 have no epochs; their validation choices are made once in tuning.
         if not os.path.isfile(summary_path):
             return {}
         with open(summary_path) as handle:
             forest = json.load(handle).get("forest", {})
         return {"forest_trees": forest.get("trees"), "forest_max_features": forest.get("max_features"),
                 "forest_rows_per_tree": forest.get("rows_per_tree"),
+                "forest_max_leaf_nodes": forest.get("max_leaf_nodes"),
                 "forest_tuning_val_macro_f1": (forest.get("tuning") or {}).get("val_macro_f1")}
     selected = {"stage_a": config["training"].get("epochs_a"), "stage_b": config["training"].get("epochs_b")}
     if os.path.isfile(summary_path):

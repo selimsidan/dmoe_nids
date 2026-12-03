@@ -80,6 +80,11 @@ B1, B2 and B3 start from M's Stage-A encoder of the same seed.
   grown decision trees, each on its own bootstrap sample. It uses nothing
   from M. Its size is reported as the numbers its trees store (see below),
   next to its results, as A3's larger parameter count is.
+* **B5 size-matched Random Forest (at most 22,420 stored numbers).** B4's
+  forest under M's size budget: the same procedure and fairness contract,
+  but the trees together may store at most as many numbers as M has weights.
+  It answers how a forest does at M's size; B4 answers how it does without a
+  size limit.
 
 ### B4: the random forest
 
@@ -150,14 +155,42 @@ and 22 per leaf (the class distribution). This is the number in the
 parameter column of every table, marked as such; `Resource_Accounting.csv`
 also gives trees, leaves, split nodes and depth.
 
+### B5: the size-matched random forest
+
+**Budget.** B5's trees together store at most 22,420 numbers, M's weight
+count, counted as for B4 (2 per split node, 22 per leaf). A tree with L
+leaves stores 2 (L - 1) + 22 L numbers, so a forest of trees with at most L
+leaves fits the budget with T = floor(22,420 / (24 L - 2)) trees. The test
+suite checks that the budget equals M's parameter count, and every run
+checks that its forest stays within it.
+
+**Procedure and contract.** Everything is B4's (same rows, features, class
+weights, bootstrap of the full training-set size, Gini, at least one row per
+leaf, no dataset ID), with one change: each tree is grown best-first
+(scikit-learn's `max_leaf_nodes`) to at most L leaves, splitting the leaf
+that most reduces the weighted impurity first. This is the standard way to
+limit a tree's size; a depth limit would waste budget on uninformative
+branches. B5 adds no other setting. Its rows per tree come from B4's pilot
+(B5's trees are smaller, so they take less time and memory).
+
+**Tuning.** Validation macro-F1 chooses the leaf limit L and `max_features`
+jointly, once, on seed 0: L in {8, 16, 32, 64, 128, 256, 934} (118, 58, 29,
+14, 7, 3 and 1 trees: from many small trees to the largest single tree that
+fits), and `max_features` in {6, 16} as for B4. Every candidate is the full
+forest that fills the budget, so the seed-0 run is the chosen candidate
+itself. Ties go to the earlier grid value. `runs/B5/tuning/` holds the
+candidates' trees, `Tuning_Log.csv` (with each candidate's stored numbers)
+and `chosen.json`.
+
 ### How each condition targets macro-F1
 
 No condition optimizes macro-F1 directly (it is not differentiable). Every
 neural condition minimizes a class-weighted cross-entropy with the same
-square-root inverse-frequency weights; B4's trees minimize class-weighted
-Gini impurity with the same weights. Macro-F1 enters only through those
+square-root inverse-frequency weights; B4's and B5's trees minimize
+class-weighted Gini impurity with the same weights. Macro-F1 enters only through those
 weights and through selection on validation macro-F1 (the Stage-C epoch, for
-every condition that trains a Stage C; `max_features`, once, for B4). No
+every condition that trains a Stage C; `max_features`, once, for B4; the leaf
+limit and `max_features`, once, for B5). No
 condition uses per-class thresholds or post-hoc calibration in the main
 results.
 

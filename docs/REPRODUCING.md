@@ -2,7 +2,7 @@
 
 ## The campaign
 
-`configs/campaign.yaml` defines the whole experiment: eight conditions, five
+`configs/campaign.yaml` defines the whole experiment: nine conditions, five
 seeds, the split policy and which stages each condition reuses.
 
 | Condition | Trains | Reuses from M (same seed) | Hardware |
@@ -12,13 +12,14 @@ seeds, the split policy and which stages each condition reuses.
 | B2 capacity-matched pooled MLP | Stage B, C (head only) | Stage A | GPU |
 | B3 hard-routing two-stage baseline | Stage C (router only) | Stage A, Stage B | GPU |
 | B4 pooled Random Forest | its tuning (once), then 100 trees | nothing | CPU, High-RAM (about 40 GiB) |
+| B5 size-matched Random Forest | its tuning (once; seed 0 is a tuning candidate), then the chosen forest | nothing | CPU, High-RAM (about 40 GiB) |
 | A1 no gating (uniform average) | nothing (Stage C is assembled, not trained) | Stage A, Stage B | GPU or CPU |
 | A2 static class mixture | Stage C (the 4 x 22 reliability matrix R only) | Stage A, Stage B | GPU |
 | A3 private encoders | Stage B, C | Stage A (copied into every encoder) | GPU |
 
 One *unit* is one (condition, seed). Units run seed by seed
 and, within a seed, in the order above, so M of a seed always exists before
-the conditions that reuse it (B4 reuses nothing; its place in the order does
+the conditions that reuse it (B4 and B5 reuse nothing; their place in the order does
 not matter). Sharing M's Stage A gives B1, B2, B3, A1, A2 and
 A3 the same encoder starting point as M, so differences come from what each
 condition changes; A1 and A2 also share M's experts, so they differ from M only
@@ -58,6 +59,17 @@ and says so; run it later with `CONDITIONS = ['B4']`.
    the saved trees and gives the identical forest. When all trees exist they
    are assembled into `checkpoints/stage_C/forest.npz` and the per-tree files
    are removed.
+
+## B5 (size-matched random forest)
+
+B5 needs the same High-RAM runtime as B4 and is left out of smaller runtimes
+the same way (`CONDITIONS = ['B5']` later). It has no pilot: it uses B4's
+`rows_per_tree`. The first B5 unit grows the 14 candidate forests of seed 0
+(7 leaf limits x 2 `max_features`, each filling M's 22,420-number budget;
+230 small trees per `max_features`), chooses one on validation macro-F1
+(`runs/B5/tuning/`), and its seed 0 is the chosen candidate. Each later seed
+grows the chosen forest (at most 118 small trees). Trees are saved as they
+finish, so a disconnect resumes as for B4.
 
 Trees grow in parallel, one per CPU core (fewer if memory is short); the
 number of workers changes only the speed, never a result
@@ -132,8 +144,8 @@ every run manifest and bundle. Evaluation, aggregation (bootstrap seed
 the cross-seed summary and paper tables (`02_evaluate` with `MODE = "tables"`
 does the latter on its own).
 
-* Every neural condition runs on a T4 GPU runtime; B4 needs a High-RAM
-  runtime (see above). `CONDITIONS` selects any subset,
+* Every neural condition runs on a T4 GPU runtime; B4 and B5 need a
+  High-RAM runtime (see above). `CONDITIONS` selects any subset,
   so separate sessions can train different conditions at the same time; they
   write to different folders (start M first: the others reuse its stages).
 * Edit only the SETTINGS cell. `RUNS_PER_SESSION = 1` trains one unit per
@@ -154,7 +166,7 @@ does the latter on its own).
 ## Compute
 
 TODO: wall time per unit for each condition on the hardware used for the
-paper, and the total for 8 conditions x 5 seeds. `eval/Resource_Accounting.csv`
+paper, and the total for 9 conditions x 5 seeds. `eval/Resource_Accounting.csv`
 of each run records training and inference time.
 
 ## After training

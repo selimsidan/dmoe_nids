@@ -30,7 +30,7 @@ from .checkpoint import (
     stage_dir,
     stage_file,
 )
-from .config import CAMPAIGN_CONFIG
+from .config import CAMPAIGN_CONFIG, TREE_ARCHITECTURES
 from .dense_ooc import load_dense_ooc, run_dense_stage_b_ooc, run_dense_stage_c_ooc
 from .out_of_core_data import prepare_out_of_core_data
 from .model_utils import UNTRAINED_STAGE_C_ARCHITECTURES
@@ -62,7 +62,7 @@ def _restart(checkpoint_dir: str) -> None:
         clear_progress(checkpoint_dir, stage)
     for stage in STAGE_DIRS:
         shutil.rmtree(stage_dir(checkpoint_dir, stage), ignore_errors=True)
-    shutil.rmtree(os.path.join(checkpoint_dir, "forest_trees"), ignore_errors=True)  # B4's per-tree checkpoints
+    shutil.rmtree(os.path.join(checkpoint_dir, "forest_trees"), ignore_errors=True)  # B4/B5 per-tree checkpoints
     for filename in (CONTRACT_FILE, STAGE_C_SUMMARY_FILE, TRAINING_HISTORY_FILE):
         path = os.path.join(checkpoint_dir, filename)
         if os.path.isfile(path):
@@ -75,7 +75,7 @@ def train_unit(config: dict, context) -> torch.nn.Module:
     stages = list(config["training"]["stages"])
     device = torch.device(config["training"]["device"])
 
-    if config["architecture"] == "pooled_random_forest":
+    if config["architecture"] in TREE_ARCHITECTURES:
         from .random_forest_baseline import train_forest_unit
 
         return train_forest_unit(config, context)

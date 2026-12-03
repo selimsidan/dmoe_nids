@@ -31,6 +31,19 @@ Configured in ``configs/baselines/B4_pooled_random_forest.yaml``:
   (``runs/B4/tuning/chosen.json``) and used unchanged for every seed. The
   seed run of the tuning seed reuses those trees (they are identical).
 * ``pilot``: the compute rule (candidates and time budget) of the pilot.
+
+Baseline B5 (``size_matched_random_forest``, settings under
+``size_matched_forest`` in ``configs/baselines/B5_size_matched_random_forest.yaml``)
+is the same forest procedure under M's size budget: the trees may store at
+most ``size_budget`` numbers in total (M's 22,420 weights, counted as for B4:
+2 per split node, one per class per leaf). Its trees are grown best-first to
+at most ``max_leaf_nodes`` leaves (scikit-learn's ``max_leaf_nodes``, the only
+change to the fixed tree settings), and every candidate forest uses the whole
+budget: ``trees = size_budget // (2 (L - 1) + classes * L)`` for ``L =
+max_leaf_nodes``. Validation macro-F1 chooses ``max_leaf_nodes`` (few large
+trees against many small ones) and ``max_features`` jointly, once, on the
+tuning seed; ``rows_per_tree`` is B4's (fixed by B4's pilot; B5's trees are
+smaller and cheaper, so B5 has no pilot of its own).
 """
 from __future__ import annotations
 
@@ -77,6 +90,11 @@ FIXED_TREE_PARAMS = {
 }
 ALLOWED_KEYS = {"trees", "rows_per_tree", "tuning", "pilot"}
 ALLOWED_GRID = {"max_features"}
+# B5: the same forest under M's size budget.
+SIZE_MATCHED_ARCHITECTURE = "size_matched_random_forest"
+SETTINGS_KEY = {ARCHITECTURE: "random_forest", SIZE_MATCHED_ARCHITECTURE: "size_matched_forest"}
+SIZE_MATCHED_KEYS = {"size_budget", "rows_per_tree", "tuning"}
+SIZE_MATCHED_GRID = {"max_leaf_nodes", "max_features"}
 # The paper's data (46.9M training rows) needs about this much memory; the notebooks check it.
 MIN_RAM_GIB = 40
 # Working memory of one tree in growth, per training row (bootstrap counts, weights, labels and
@@ -89,7 +107,60 @@ BYTES_PER_SAMPLED_ROW = 64
 # Settings
 
 
+def is_size_matched(config: dict) -> bool:
+    return config.get("architecture") == SIZE_MATCHED_ARCHITECTURE
+
+
+def settings_key(config: dict) -> str:
+    return SETTINGS_KEY[config.get("architecture", ARCHITECTURE)]
+
+
+def tree_params(max_leaf_nodes=None) -> dict:
+    """The fixed tree settings; B5 changes only ``max_leaf_nodes``."""
+    return {**FIXED_TREE_PARAMS, "max_leaf_nodes": None if max_leaf_nodes is None else int(max_leaf_nodes)}
+
+
+def numbers_per_tree(max_leaf_nodes: int, num_classes: int) -> int:
+    """Stored numbers of a tree with ``max_leaf_nodes`` leaves (2 per split node, one per class per leaf)."""
+    leaves = int(max_leaf_nodes)
+    return 2 * (leaves - 1) + int(num_classes) * leaves
+
+
+def trees_within_budget(size_budget: int, max_leaf_nodes: int, num_classes: int) -> int:
+    """The most trees of at most ``max_leaf_nodes`` leaves whose stored numbers fit the budget."""
+    trees = int(size_budget) // numbers_per_tree(max_leaf_nodes, num_classes)
+    if trees < 1:
+        raise ValueError(f"one tree of {max_leaf_nodes} leaves ({numbers_per_tree(max_leaf_nodes, num_classes):,} "
+                         f"stored numbers with {num_classes} classes) exceeds the size budget of {size_budget:,}")
+    return trees
+
+
+def size_matched_settings(config: dict) -> dict:
+    values = copy.deepcopy(config.get("size_matched_forest") or {})
+    unknown = set(values) - SIZE_MATCHED_KEYS
+    if unknown:
+        raise ValueError(f"size_matched_forest has unknown keys {sorted(unknown)}; the fairness contract fixes the "
+                         f"tree settings except max_leaf_nodes, and the forest size follows from size_budget "
+                         f"(docs/METHOD.md)")
+    for key in SIZE_MATCHED_KEYS:
+        if key not in values:
+            raise ValueError(f"size_matched_forest.{key} is missing")
+    if int(values["size_budget"]) < 1:
+        raise ValueError("size_matched_forest.size_budget must be positive")
+    grid = values["tuning"].get("grid") or {}
+    if set(grid) != SIZE_MATCHED_GRID or not all(grid.values()):
+        raise ValueError(f"size_matched_forest.tuning.grid must set exactly {sorted(SIZE_MATCHED_GRID)}")
+    if any(int(leaves) < 2 for leaves in grid["max_leaf_nodes"]):
+        raise ValueError("size_matched_forest.tuning.grid.max_leaf_nodes values must be at least 2")
+    rows = values["rows_per_tree"]
+    if rows is None or (rows != "all" and int(rows) < 1):
+        raise ValueError("size_matched_forest.rows_per_tree must be a positive row count or 'all'")
+    return values
+
+
 def forest_settings(config: dict) -> dict:
+    if is_size_matched(config):
+        return size_matched_settings(config)
     values = copy.deepcopy(config.get("random_forest") or {})
     unknown = set(values) - ALLOWED_KEYS
     if unknown:
@@ -192,7 +263,7 @@ def choose_workers(train_rows: int, sampled_rows: int) -> int:
     if fits < 1:
         raise MemoryError(
             f"not enough memory to grow one tree: about {per_tree_bytes(train_rows, sampled_rows) / 2**30:.1f} GiB "
-            f"needed, {available_ram_bytes() / 2**30:.1f} GiB available. B4 needs a High-RAM runtime "
+            f"needed, {available_ram_bytes() / 2**30:.1f} GiB available. B4 and B5 need a High-RAM runtime "
             f"(about {MIN_RAM_GIB} GiB for the paper's data)."
         )
     return max(1, min(cores, fits))
@@ -229,7 +300,7 @@ def class_weights(labels: np.ndarray, num_classes: int) -> np.ndarray:
 class TrainingRows:
     """All pooled training rows in memory, their labels and their per-row class weights."""
 
-    def __init__(self, context):
+    def __init__(self, context, tag: str = "B4"):
         data = context.data
         started = time.monotonic()
         self.num_classes = len(data.class_names)
@@ -237,11 +308,11 @@ class TrainingRows:
         self.y = _labels(data.train)
         self.rows = int(len(self.y))
         need = self.rows * len(self.feature_columns) * 4
-        print(f"[B4] loading all {self.rows:,} training rows into memory ({need / 2**30:.1f} GiB)", flush=True)
+        print(f"[{tag}] loading all {self.rows:,} training rows into memory ({need / 2**30:.1f} GiB)", flush=True)
         self.x = _materialize(data.train.features)
         self.class_weight = class_weights(self.y, self.num_classes)
         self.row_weight = self.class_weight[self.y]
-        print(f"[B4] training rows ready in {(time.monotonic() - started) / 60:.1f} min", flush=True)
+        print(f"[{tag}] training rows ready in {(time.monotonic() - started) / 60:.1f} min", flush=True)
 
 
 # --------------------------------------------------------------------------------------
@@ -255,7 +326,8 @@ def tree_random_numbers(seed: int, tree: int) -> tuple[np.random.Generator, int]
     return bootstrap, state
 
 
-def fit_tree(rows: TrainingRows, *, seed: int, tree: int, sampled_rows: int, max_features) -> dict[str, np.ndarray]:
+def fit_tree(rows: TrainingRows, *, seed: int, tree: int, sampled_rows: int, max_features,
+             max_leaf_nodes=None) -> dict[str, np.ndarray]:
     """Grow one tree on its bootstrap sample; return its arrays (``dmoe.models.forest`` layout)."""
     from sklearn.tree import DecisionTreeClassifier
 
@@ -263,7 +335,7 @@ def fit_tree(rows: TrainingRows, *, seed: int, tree: int, sampled_rows: int, max
     counts = np.bincount(bootstrap.integers(0, rows.rows, size=int(sampled_rows)), minlength=rows.rows)
     weight = counts * rows.row_weight
     del counts
-    model = DecisionTreeClassifier(**FIXED_TREE_PARAMS, max_features=sklearn_max_features(max_features),
+    model = DecisionTreeClassifier(**tree_params(max_leaf_nodes), max_features=sklearn_max_features(max_features),
                                    random_state=state)
     model.fit(rows.x, rows.y, sample_weight=weight)
     del weight
@@ -275,7 +347,7 @@ def tree_path(tree_dir: str, tree: int) -> str:
 
 
 def grow_trees(rows: TrainingRows, tree_dir: str, *, seed: int, trees: int, sampled_rows: int, max_features,
-               label: str) -> dict:
+               label: str, max_leaf_nodes=None) -> dict:
     """Grow trees 0..trees-1 of ``seed`` that are not saved yet; save each one as soon as it is done.
 
     Returns the progress record (wall time over all sessions, resumptions).
@@ -284,6 +356,8 @@ def grow_trees(rows: TrainingRows, tree_dir: str, *, seed: int, trees: int, samp
     progress_path = os.path.join(tree_dir, PROGRESS_FILE)
     identity = {"seed": int(seed), "sampled_rows": int(sampled_rows), "max_features": max_features,
                 "train_rows": rows.rows, "fixed": FIXED_TREE_PARAMS}
+    if max_leaf_nodes is not None:  # B5 (B4's identity stays as it was, so its saved trees still resume)
+        identity.update(max_leaf_nodes=int(max_leaf_nodes), fixed=tree_params(max_leaf_nodes))
     progress = _read_json(progress_path) if os.path.isfile(progress_path) else {
         "identity": identity, "wall_seconds": 0.0, "resumed_with_trees": [], "tree_seconds": {},
     }
@@ -295,16 +369,18 @@ def grow_trees(rows: TrainingRows, tree_dir: str, *, seed: int, trees: int, samp
         return progress
     if done:
         progress["resumed_with_trees"].append(done)
-        print(f"[B4 {label}] resuming: {done} of {trees} trees already saved", flush=True)
+        print(f"[{label}] resuming: {done} of {trees} trees already saved", flush=True)
     workers = min(choose_workers(rows.rows, sampled_rows), len(pending))
-    print(f"[B4 {label}] growing {len(pending)} tree(s) on {sampled_rows:,} bootstrap rows each, "
-          f"max_features={max_features}, {workers} in parallel", flush=True)
+    shape = "" if max_leaf_nodes is None else f", max_leaf_nodes={max_leaf_nodes}"
+    print(f"[{label}] growing {len(pending)} tree(s) on {sampled_rows:,} bootstrap rows each, "
+          f"max_features={max_features}{shape}, {workers} in parallel", flush=True)
     session_start = time.monotonic()
     wall_before = float(progress["wall_seconds"])
 
     def job(t: int):
         started = time.monotonic()
-        arrays = fit_tree(rows, seed=seed, tree=t, sampled_rows=sampled_rows, max_features=max_features)
+        arrays = fit_tree(rows, seed=seed, tree=t, sampled_rows=sampled_rows, max_features=max_features,
+                          max_leaf_nodes=max_leaf_nodes)
         save_tree(arrays, tree_path(tree_dir, t))
         return t, time.monotonic() - started, int(len(arrays["leaf_ptr"]) - 1), int(arrays["max_depth"])
 
@@ -321,7 +397,7 @@ def grow_trees(rows: TrainingRows, tree_dir: str, *, seed: int, trees: int, samp
                 _write_json(progress, progress_path)
                 elapsed = time.monotonic() - session_start
                 eta = elapsed / max(done - (trees - len(pending)), 1) * (trees - done)
-                print(f"[B4 {label}] tree {t} done in {seconds / 60:.1f} min ({leaves:,} leaves, depth {depth}); "
+                print(f"[{label}] tree {t} done in {seconds / 60:.1f} min ({leaves:,} leaves, depth {depth}); "
                       f"{done}/{trees} saved, about {eta / 60:.0f} min left", flush=True)
                 if queue:
                     running.add(pool.submit(job, queue.pop(0)))
@@ -329,8 +405,8 @@ def grow_trees(rows: TrainingRows, tree_dir: str, *, seed: int, trees: int, samp
 
 
 def forest_header(rows: TrainingRows, class_names: list[str], *, seed: int, sampled_rows: int, max_features,
-                  rows_per_tree) -> dict:
-    return {
+                  rows_per_tree, max_leaf_nodes=None, size_budget=None) -> dict:
+    header = {
         "class_names": list(class_names),
         "feature_columns": list(rows.feature_columns),
         "seed": int(seed),
@@ -343,6 +419,10 @@ def forest_header(rows: TrainingRows, class_names: list[str], *, seed: int, samp
         "class_weights": rows.class_weight.tolist(),
         "procedure": "scikit-learn DecisionTreeClassifier per tree on a bootstrap sample (counts x class weights)",
     }
+    if max_leaf_nodes is not None:  # B5
+        header.update(architecture=SIZE_MATCHED_ARCHITECTURE, max_leaf_nodes=int(max_leaf_nodes),
+                      size_budget=int(size_budget), fixed_tree_params=tree_params(max_leaf_nodes))
+    return header
 
 
 def load_forest(tree_dir: str, trees: int, header: dict) -> RandomForestModel:
@@ -395,6 +475,14 @@ def tuning_dir(condition: str, output_root: str | None = None) -> str:
 
 def tuning_signature(config: dict, context) -> str:
     settings = forest_settings(config)
+    if is_size_matched(config):
+        payload = {
+            "architecture": SIZE_MATCHED_ARCHITECTURE, "size_budget": int(settings["size_budget"]),
+            "rows_per_tree": settings["rows_per_tree"], "tuning": settings["tuning"], "fixed": FIXED_TREE_PARAMS,
+            "split_signatures": dict(context.split_signatures),
+            "preprocessing_signature": context.preprocessing_signature,
+        }
+        return _hash(payload)
     payload = {
         "trees": settings["trees"], "rows_per_tree": settings.get("rows_per_tree"), "tuning": settings["tuning"],
         "fixed": FIXED_TREE_PARAMS, "split_signatures": dict(context.split_signatures),
@@ -407,14 +495,37 @@ def _grid_id(value) -> str:
     return f"max_features-{value}"
 
 
+def tuning_candidates(config: dict, num_classes: int) -> list[dict]:
+    """The forests compared in tuning, in grid order (ties go to the earlier one).
+
+    B4: one ``tuning.trees`` forest per ``max_features``. B5: for every
+    ``max_leaf_nodes`` and ``max_features``, the full forest that uses the
+    whole size budget (its seed run of the tuning seed is the same forest).
+    """
+    settings = forest_settings(config)
+    grid = settings["tuning"]["grid"]
+    if not is_size_matched(config):
+        return [{"config_id": _grid_id(v), "max_features": v, "max_leaf_nodes": None,
+                 "trees": int(settings["tuning"]["trees"])} for v in grid["max_features"]]
+    budget = int(settings["size_budget"])
+    return [{"config_id": f"max_leaf_nodes-{int(leaves)}_max_features-{v}", "max_features": v,
+             "max_leaf_nodes": int(leaves), "trees": trees_within_budget(budget, leaves, num_classes)}
+            for leaves in grid["max_leaf_nodes"] for v in grid["max_features"]]
+
+
 def read_chosen(condition: str, output_root: str | None = None) -> dict | None:
     path = os.path.join(tuning_dir(condition, output_root), CHOSEN_FILE)
     return _read_json(path) if os.path.isfile(path) else None
 
 
 def run_tuning(config: dict, context, rows: TrainingRows) -> dict:
-    """Choose max_features by validation macro-F1 of a ``tuning.trees`` forest of the tuning seed."""
+    """Choose the forest settings by validation macro-F1 of forests of the tuning seed.
+
+    B4 chooses ``max_features`` with ``tuning.trees`` trees; B5 chooses
+    ``max_leaf_nodes`` and ``max_features`` with forests that fill M's size budget.
+    """
     settings = forest_settings(config)
+    size_matched = is_size_matched(config)
     run = config["run"]
     condition, output_root = run["condition"], run["output_root"]
     directory = tuning_dir(condition, output_root)
@@ -426,31 +537,34 @@ def run_tuning(config: dict, context, rows: TrainingRows) -> dict:
     if (os.path.isfile(marker) and _read_json(marker).get("signature") != signature) or (
             chosen and "max_features" not in chosen):
         raise ValueError(
-            f"{directory} holds tuning for different B4 settings or data, or of an earlier condition that used the "
-            "ID B4 (for example a retired gradient-boosting baseline). It is never reused: move that folder (and "
-            "any runs/B4/seed<k> of the earlier condition) out of runs/ to keep it, then rerun."
+            f"{directory} holds tuning for different {condition} settings or data, or of an earlier condition that "
+            f"used the ID {condition} (for example a retired gradient-boosting baseline). It is never reused: move "
+            f"that folder (and any runs/{condition}/seed<k> of the earlier condition) out of runs/ to keep it, "
+            "then rerun."
         )
     _write_json({"signature": signature}, marker)
-    tuning = settings["tuning"]
-    seed, trees = int(tuning["seed"]), int(tuning["trees"])
+    seed = int(settings["tuning"]["seed"])
     sampled = resolve_rows_per_tree(require_rows_per_tree(settings), rows.rows)
+    candidates = tuning_candidates(config, rows.num_classes)
     log_path = os.path.join(directory, TUNING_LOG_FILE)
     log = pd.read_csv(log_path) if os.path.isfile(log_path) else pd.DataFrame()
     done = set(log["config_id"]) if not log.empty else set()
     curves = []
-    for value in tuning["grid"]["max_features"]:
-        config_id = _grid_id(value)
+    for candidate in candidates:
+        config_id, value, trees = candidate["config_id"], candidate["max_features"], candidate["trees"]
+        leaves = candidate["max_leaf_nodes"]
         tree_dir = os.path.join(directory, config_id)
         progress = grow_trees(rows, tree_dir, seed=seed, trees=trees, sampled_rows=sampled, max_features=value,
-                              label=f"tuning {config_id}")
+                              label=f"{condition} tuning {config_id}", max_leaf_nodes=leaves)
         curve_path = os.path.join(tree_dir, TUNING_CURVE_FILE)
         if config_id in done and os.path.isfile(curve_path):
             curves.append(pd.read_csv(curve_path).assign(config_id=config_id))
             continue
         header = forest_header(rows, context.data.class_names, seed=seed, sampled_rows=sampled, max_features=value,
-                               rows_per_tree=settings["rows_per_tree"])
+                               rows_per_tree=settings["rows_per_tree"], max_leaf_nodes=leaves,
+                               size_budget=settings.get("size_budget"))
         forest = load_forest(tree_dir, trees, header)
-        print(f"[B4 tuning {config_id}] validation macro-F1 after each of {trees} trees", flush=True)
+        print(f"[{condition} tuning {config_id}] validation macro-F1 after each of {trees} trees", flush=True)
         curve = validation_curve(forest, context, int(config["evaluation"].get("prediction_chunk_rows", 262_144)))
         curve.to_csv(curve_path, index=False)
         curves.append(curve.assign(config_id=config_id))
@@ -460,15 +574,22 @@ def run_tuning(config: dict, context, rows: TrainingRows) -> dict:
                "seed": seed, "trees": trees, "sampled_rows": sampled, "train_rows": rows.rows,
                "val_macro_f1": float(curve["val_macro_f1"].iloc[-1]), "leaves": size["leaves"],
                "max_depth_max": size["max_depth_max"], "wall_seconds": progress["wall_seconds"]}
-        print(f"[B4 tuning {config_id}] val_macro_f1={row['val_macro_f1']:.6f} ({trees} trees)", flush=True)
+        if size_matched:
+            row.update(max_leaf_nodes=leaves, stored_numbers=size["stored_numbers"],
+                       size_budget=int(settings["size_budget"]))
+            if size["stored_numbers"] > int(settings["size_budget"]):
+                raise AssertionError(f"{config_id} stores {size['stored_numbers']:,} numbers, over the budget")
+        print(f"[{condition} tuning {config_id}] val_macro_f1={row['val_macro_f1']:.6f} ({trees} trees)", flush=True)
         log = pd.concat([log, pd.DataFrame([row])], ignore_index=True)
         log.to_csv(log_path + ".tmp", index=False)
         os.replace(log_path + ".tmp", log_path)
     pd.concat(curves, ignore_index=True).to_csv(os.path.join(directory, TUNING_CURVE_FILE), index=False)
-    order = [_grid_id(v) for v in tuning["grid"]["max_features"]]
+    order = [c["config_id"] for c in candidates]
+    log = log[log["config_id"].isin(order)].copy()
     log["grid_order"] = log["config_id"].map(order.index)
     best = log.sort_values(["val_macro_f1", "grid_order"], ascending=[False, True], kind="stable").iloc[0]
-    value = tuning["grid"]["max_features"][int(best["grid_order"])]
+    winner = candidates[int(best["grid_order"])]
+    value = winner["max_features"]
     chosen = {
         "condition": condition,
         "max_features": value,
@@ -476,14 +597,23 @@ def run_tuning(config: dict, context, rows: TrainingRows) -> dict:
         "config_id": str(best["config_id"]),
         "val_macro_f1": float(best["val_macro_f1"]),
         "tuning_seed": seed,
-        "tuning_trees": trees,
+        "tuning_trees": int(winner["trees"]),
         "sampled_rows": sampled,
         "candidates": {str(r["config_id"]): float(r["val_macro_f1"]) for _, r in log.iterrows()},
         "rule": "highest validation macro-F1 at tuning.trees trees; ties to the earlier grid value",
         "tuning_signature": signature,
     }
+    if size_matched:
+        chosen.update(
+            max_leaf_nodes=int(winner["max_leaf_nodes"]), trees=int(winner["trees"]),
+            size_budget=int(settings["size_budget"]), stored_numbers=int(best["stored_numbers"]),
+            rule="highest validation macro-F1 of the forests that fill the size budget; ties to the earlier grid "
+                 "value (max_leaf_nodes first, then max_features)",
+        )
     _write_json(chosen, os.path.join(directory, CHOSEN_FILE))
-    print(f"[B4 tuning] chosen max_features={value} (val_macro_f1={chosen['val_macro_f1']:.6f})", flush=True)
+    shape = f" max_leaf_nodes={chosen['max_leaf_nodes']} ({chosen['trees']} trees)" if size_matched else ""
+    print(f"[{condition} tuning] chosen max_features={value}{shape} (val_macro_f1={chosen['val_macro_f1']:.6f})",
+          flush=True)
     return chosen
 
 
@@ -492,25 +622,27 @@ def run_tuning(config: dict, context, rows: TrainingRows) -> dict:
 
 
 def train_forest_unit(config: dict, context) -> RandomForestModel:
-    """One B4 seed: tune once if needed, grow ``trees`` trees, save ``stage_C/forest.npz``."""
+    """One B4 or B5 seed: tune once if needed, grow the trees, save ``stage_C/forest.npz``."""
     settings = forest_settings(config)
+    size_matched = is_size_matched(config)
     checkpoint_dir = config["training"]["checkpoint_dir"]
     final_path = stage_file(checkpoint_dir, "C", FOREST_FILE)
     summary_path = os.path.join(checkpoint_dir, SUMMARY_FILE)
-    if os.path.isfile(final_path) and os.path.isfile(summary_path):
-        print("[B4] forest already complete; loading it", flush=True)
-        return _load_with_summary(final_path, summary_path)
-    rows_per_tree = require_rows_per_tree(settings)
     run = config["run"]
     condition, seed = run["condition"], int(run["seed"])
-    rows = TrainingRows(context)
+    if os.path.isfile(final_path) and os.path.isfile(summary_path):
+        print(f"[{condition}] forest already complete; loading it", flush=True)
+        return _load_with_summary(final_path, summary_path)
+    rows_per_tree = require_rows_per_tree(settings)
+    rows = TrainingRows(context, tag=condition)
     chosen = run_tuning(config, context, rows)
     sampled = resolve_rows_per_tree(rows_per_tree, rows.rows)
-    trees = int(settings["trees"])
+    trees = int(chosen["trees"]) if size_matched else int(settings["trees"])
     max_features = chosen["max_features"]
+    max_leaf_nodes = chosen.get("max_leaf_nodes") if size_matched else None
     tree_dir = os.path.join(checkpoint_dir, TREE_DIR)
     if seed == int(chosen["tuning_seed"]):
-        # The tuning trees of the chosen value are trees 0..k-1 of this seed (same random numbers).
+        # The tuning trees of the chosen settings are trees 0..k-1 of this seed (same random numbers).
         source = os.path.join(tuning_dir(condition, run["output_root"]), chosen["config_id"])
         copied = 0
         for t in range(int(chosen["tuning_trees"])):
@@ -520,34 +652,43 @@ def train_forest_unit(config: dict, context) -> RandomForestModel:
                 shutil.copy2(tree_path(source, t), target)
                 copied += 1
         if copied:
-            print(f"[B4 seed {seed}] reusing {copied} identical tuning tree(s) of {chosen['config_id']}", flush=True)
+            print(f"[{condition} seed {seed}] reusing {copied} identical tuning tree(s) of {chosen['config_id']}",
+                  flush=True)
     progress = grow_trees(rows, tree_dir, seed=seed, trees=trees, sampled_rows=sampled, max_features=max_features,
-                          label=f"seed {seed}")
+                          label=f"{condition} seed {seed}", max_leaf_nodes=max_leaf_nodes)
     header = forest_header(rows, context.data.class_names, seed=seed, sampled_rows=sampled,
-                           max_features=max_features, rows_per_tree=rows_per_tree)
+                           max_features=max_features, rows_per_tree=rows_per_tree, max_leaf_nodes=max_leaf_nodes,
+                           size_budget=settings.get("size_budget"))
     forest = load_forest(tree_dir, trees, header)
     del rows
-    forest.save(final_path)
     size = forest.size_summary()
+    if size_matched and size["stored_numbers"] > int(settings["size_budget"]):
+        raise AssertionError(f"the forest stores {size['stored_numbers']:,} numbers, over the size budget "
+                             f"{int(settings['size_budget']):,}")
+    forest.save(final_path)
+    info = {
+        **size, "max_features": max_features, "max_features_resolved": chosen["max_features_resolved"],
+        "rows_per_tree": rows_per_tree, "sampled_rows": sampled, "train_rows": header["train_rows"],
+        "tuning": chosen, "resumed_with_trees": progress.get("resumed_with_trees", []),
+        "fixed_tree_params": header["fixed_tree_params"],
+    }
+    if size_matched:
+        info.update(max_leaf_nodes=int(max_leaf_nodes), size_budget=int(settings["size_budget"]))
     summary = {
         "best_epoch": None,
         "best_validation_macro_f1": None,
-        "selection_mode": "none (max_features chosen once in tuning)",
+        "selection_mode": "none (forest settings chosen once in tuning)" if size_matched
+        else "none (max_features chosen once in tuning)",
         "training_summary": {
             "optimizer_steps": 0, "epochs_completed": 0, "selected_epoch": None,
             "examples_seen": int(trees * sampled), "wall_seconds": float(progress["wall_seconds"]),
         },
-        "forest": {
-            **size, "max_features": max_features, "max_features_resolved": chosen["max_features_resolved"],
-            "rows_per_tree": rows_per_tree, "sampled_rows": sampled, "train_rows": header["train_rows"],
-            "tuning": chosen, "resumed_with_trees": progress.get("resumed_with_trees", []),
-            "fixed_tree_params": FIXED_TREE_PARAMS,
-        },
+        "forest": info,
     }
     _write_json(summary, summary_path)
-    # The assembled forest replaces the per-tree checkpoints (the tuning trees stay in runs/<B4>/tuning).
+    # The assembled forest replaces the per-tree checkpoints (the tuning trees stay in runs/<condition>/tuning).
     shutil.rmtree(tree_dir, ignore_errors=True)
-    print(f"[B4 seed {seed}] forest saved: {size['trees']} trees, {size['leaves']:,} leaves, "
+    print(f"[{condition} seed {seed}] forest saved: {size['trees']} trees, {size['leaves']:,} leaves, "
           f"{size['stored_numbers']:,} stored numbers", flush=True)
     return _load_with_summary(final_path, summary_path)
 
@@ -577,6 +718,9 @@ def run_pilot(config: dict, context, out_path: str) -> dict:
     """
     import resource
 
+    if is_size_matched(config):
+        raise ValueError("B5 (size-matched forest) has no timing pilot: it uses B4's rows_per_tree, and its "
+                         "trees are smaller than B4's (docs/METHOD.md)")
     settings = forest_settings(config)
     pilot = settings["pilot"]
     rows = TrainingRows(context)

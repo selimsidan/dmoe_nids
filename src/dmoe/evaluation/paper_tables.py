@@ -7,9 +7,9 @@ column is bolded; weighted-F1 is never bolded.
 
 Files (each table as ``.tex`` and ``.csv``, each figure as ``.pdf`` and ``.png``):
 
-* ``Table_Main``: M against the baselines B1 to B4, overall and per-dataset macro-F1, parameters.
-  B4 (random forest) has no weights: its Params cell counts the numbers its
-  trees store and is marked with an asterisk explained in the caption.
+* ``Table_Main``: M against the baselines B1 to B5, overall and per-dataset macro-F1, parameters.
+  B4 and B5 (random forests) have no weights: their Params cells count the
+  numbers their trees store and are marked with an asterisk explained in the caption.
 * ``Table_Ablations``: M against A1 to A3 with the paired difference from M.
 * ``Table_Per_Dataset``: every condition and dataset: macro-F1, balanced accuracy, MCC, weighted-F1.
 * ``Table_Per_Class``: per-class F1 of M and the baselines.
@@ -38,10 +38,10 @@ import pandas as pd
 from .. import paths
 from .figures import heatmap_figure, save_figure
 
-MAIN_CONDITIONS = ["M", "B1", "B2", "B3", "B4"]
+MAIN_CONDITIONS = ["M", "B1", "B2", "B3", "B4", "B5"]
 ABLATION_CONDITIONS = ["M", "A1", "A2", "A3"]
-ALL_CONDITIONS = ["M", "B1", "B2", "B3", "B4", "A1", "A2", "A3"]
-STORED_NUMBERS_NOTE = ("*The random forest has no weights; its size counts the numbers its trees store "
+ALL_CONDITIONS = ["M", "B1", "B2", "B3", "B4", "B5", "A1", "A2", "A3"]
+STORED_NUMBERS_NOTE = ("*Random forests have no weights; their size counts the numbers their trees store "
                        "(2 per split node, one per class per leaf).")
 
 
